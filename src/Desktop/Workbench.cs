@@ -318,6 +318,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         var collected = Collected;
         var cache = _calibration;
+        var overlayProfiles = _overlayOptions;
+        var overlay = DisplayOverlay(overlayProfiles) with { SusuSegments = overlayProfiles.SusuSegments, SusuProfile = null };
         return new
         {
             CodexActive, TakenNests = _takenNests, ChestRevision = _chestLedger.Revision + Volatile.Read(ref _chestViewRevision),
@@ -331,7 +333,9 @@ internal sealed partial class Workbench : IAsyncDisposable
             HomeBuildings = _homeSchedule.Index.Buildings ?? [],
             SeedBought = _homeSchedule.Index.SeedDay == GameDay.Today, _homeSchedule.Index.SeedAdded,
             SeedPartial = _homeSchedule.Index.SeedPurchaseDay == GameDay.Today,
-            OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus, UidOverlayFailed,
+            OverlayOptions = overlay, OverlayStatus = _overlayStatus, UidOverlayFailed,
+            SusuOverlayEnabled = overlayProfiles.SusuProfile is { } susuProfile ? (bool?)(susuProfile.Enabled && susuProfile.Mini) : null,
+            SusuCount = CountSusuSegments(overlayProfiles.SusuSegments),
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = collected.Count } : null,
             state.SnapshotSequence, state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
             state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),

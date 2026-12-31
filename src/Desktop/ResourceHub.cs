@@ -9,6 +9,7 @@ namespace Apap.Desktop;
 internal sealed partial class Shell
 {
     private const string HubAddress = "https://ap.88480721.xyz/next/";
+    private static readonly string[] HubTabs = ["routes", "plugins", "favorites", "published"];
     private WebView2? _hub;
     private bool _hubReady;
     private string? _hubTheme;
@@ -53,11 +54,51 @@ internal sealed partial class Shell
             _web?.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "hub", value }));
     }
 
+    // The community WebView only sends the request to open the local route page.
+    private static string SusuHubTab() => $$"""
+        (() => {
+            if (location.href !== {{JsonSerializer.Serialize(HubAddress)}}) return;
+            const host = window.chrome.webview;
+            const labels = {{JsonSerializer.Serialize(HubTabs.ToDictionary(tab => tab, tab => Program.Text("hub." + tab)))}};
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = {{JsonSerializer.Serialize(Program.Text("susu.tab"))}};
+            button.addEventListener('click', () => host.postMessage({ type: 'susu' }));
+            function find(tab) {
+                return Array.from(document.querySelectorAll('header.topbar .tabs > button'))
+                    .find(item => item !== button && item.textContent.trim() === labels[tab]);
+            }
+            let attached = false;
+            function place() {
+                const routes = find('routes');
+                if (routes && routes.nextElementSibling !== button) routes.after(button);
+                if (!routes) button.remove();
+                const present = button.isConnected;
+                if (attached !== present) {
+                    attached = present;
+                    host.postMessage({ type: 'susuTab', attached });
+                }
+            }
+            host.addEventListener('message', ({ data }) => {
+                if (data.type === 'tab') find(data.tab)?.click();
+            });
+            new MutationObserver(place).observe(document, { childList: true, subtree: true, characterData: true });
+            place();
+        })();
+        """;
+
     // No desktop command dispatcher or host objects on the network WebView.
     private async Task HubView(JsonElement body)
     {
         string? action = body.GetProperty("action").GetString();
         if (action == "close") { CloseHub(); return; }
+        if (action == "tab")
+        {
+            string? tab = body.GetProperty("tab").GetString();
+            if (HubTabs.Contains(tab) && _hubReady && _hub?.CoreWebView2 is { Source: HubAddress } community)
+                community.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "tab", tab }));
+            return;
+        }
         if (action == "send")
         {
             if (!_hubReady || _hub?.CoreWebView2 is not { Source: HubAddress } target)
@@ -118,7 +159,11 @@ internal sealed partial class Shell
             {
                 e.Cancel = _hub != view || !Uri.TryCreate(e.Uri,UriKind.Absolute,out var uri) ||
                     uri.GetLeftPart(UriPartial.Path) != HubAddress;
-                if (!e.Cancel) _hubReady = false;
+                if (!e.Cancel)
+                {
+                    _hubReady = false;
+                    HubEvent(new { type = "loading" });
+                }
             };
             core.NavigationCompleted += (_, e) =>
             {
@@ -151,12 +196,15 @@ internal sealed partial class Shell
                         _hubReady = true;
                         core.PostWebMessageAsJson(_hubTheme!);
                     }
-                    else if (!_hubReady || !view.IsVisible || type.GetString() is not ("choose" or "import")) return;
+                    else if (type.GetString() != "susuTab" &&
+                        (!_hubReady || !view.IsVisible || type.GetString() is not ("choose" or "import" or "susu"))) return;
                     HubEvent(msg);
                 }
                 catch (JsonException) { }
             };
-            core.Navigate(HubAddress);
+            try { await core.AddScriptToExecuteOnDocumentCreatedAsync(SusuHubTab()); }
+            catch (System.Runtime.InteropServices.COMException) { /* Keep the local workshop tab available. */ }
+            if (_hub == view) core.Navigate(HubAddress);
         }
         catch when (_hub != view) { }
         catch { CloseHub(); throw new DataError("hub.unavailable"); }

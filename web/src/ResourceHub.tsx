@@ -5,9 +5,12 @@ import { mapName, message, t } from './text'
 import type { Route } from './model'
 import { useWorkspace } from './workspace'
 import Workshop from './Workshop'
+import SusuRoutes from './SusuRoutes'
 
-export default function ResourceHub({ installed }: { installed: boolean }) {
-  const { home, shareId, setShareId, refreshRoutes } = useWorkspace()
+const communityTabs = ['routes', 'plugins', 'favorites', 'published'] as const
+
+export default function ResourceHub({ installed, susu }: { installed: boolean; susu: boolean }) {
+  const { home, go, shareId, setShareId, refreshRoutes } = useWorkspace()
   const slot = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useState<'choose' | 'import' | ''>('')
   const [routes, setRoutes] = useState<Route[]>([])
@@ -16,15 +19,26 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
   const [error, fail] = useState('')
   const [retry, reload] = useState(0)
   const [ready, setReady] = useState(false)
+  const [susuTab, setSusuTab] = useState(false)
+  const [communityTab, setCommunityTab] = useState<typeof communityTabs[number]>()
   const local = home?.routes.filter(r => r.source === 'local') ?? []
   const share = useRef(shareId)
   const modal = useRef(false)
+  const openSusu = useRef(go)
+  openSusu.current = go
 
   useLayoutEffect(() => {
     if (!desktop) return
     function receive(event: Event) {
       const value = (event as CustomEvent).detail
-      if (value?.type === 'error') { fail(t('hub.unavailable')); return }
+      if (value?.type === 'loading' || value?.type === 'error') {
+        if (value.type === 'error') fail(t('hub.unavailable'))
+        setReady(false)
+        setSusuTab(false)
+        return
+      }
+      if (value?.type === 'susuTab') { setSusuTab(value.attached === true); return }
+      if (value?.type === 'susu') { openSusu.current('susu'); return }
       if (value?.type === 'ready') {
         fail('')
         setReady(true)
@@ -69,7 +83,7 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
       // Round margins inward in device pixels. Never rescale them by the last reported viewport.
       const inset = (css: number) => Math.ceil(css * devicePixelRatio)
       const { palette, theme } = document.documentElement.dataset
-      const hidden = installed || !rect.width || !rect.height || mode || error || document.querySelector('.shade, :popover-open')
+      const hidden = installed || susu || !rect.width || !rect.height || mode || error || document.querySelector('.shade, :popover-open')
       void request('hubView', hidden ? { action: 'hide' } :
         { action: 'show', leftPx: inset(rect.left), topPx: inset(rect.top),
           rightPx: inset(root.right - rect.right), bottomPx: inset(root.bottom - rect.bottom),
@@ -95,7 +109,13 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
       observer.disconnect()
       dialogs.disconnect()
     }
-  }, [installed, mode, error, retry])
+  }, [installed, susu, mode, error, retry])
+
+  useEffect(() => {
+    if (!desktop || !ready || installed || susu || communityTab === undefined) return
+    setCommunityTab(undefined)
+    void request('hubView', { action: 'tab', tab: communityTab }).catch(report)
+  }, [ready, installed, susu, communityTab])
 
   useEffect(() => {
     if (!desktop || ready || error) return
@@ -128,13 +148,27 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
   const choosing = mode === 'choose'
   return <>
     {installed && <Workshop />}
-    <section style={{ height: '100%', display: installed ? 'none' : 'flex', background: 'color-mix(in srgb, var(--base) 58%, var(--panel))' }}>
-      <div ref={slot} style={{ flex:1, minHeight:0, display:'grid', placeItems:'center' }}>
-        {!desktop ? <a href="https://ap.88480721.xyz/next/" target="_blank" rel="noreferrer">{t('hub.open')}</a>
-          : error ? <div>{error} <button className="button" onClick={() => { fail(''); setReady(false); reload(n=>n+1) }}>{t('common.retry')}</button></div>
-          : !ready && <small>{t('hub.loading')}</small>}
-      </div>
-    </section>
+    <div className="hub-community" hidden={installed}>
+      {(susu || !ready) && <nav className="hub-community-tabs" aria-label={t('hub.browse')}>
+        {communityTabs.map((key, index) => <div key={key}>
+          <button aria-current={!susu && index === 0 ? 'page' : undefined} disabled={!susu && index !== 0}
+            onClick={() => { setCommunityTab(key); go('resources') }}>{t('hub.' + key)}</button>
+          {index === 0 && desktop && <button aria-current={susu ? 'page' : undefined}
+            onClick={() => go('susu')}>{t('susu.tab')}</button>}
+        </div>)}
+      </nav>}
+      {!susu && ready && !susuTab && <nav className="hub-community-tabs" aria-label={t('hub.browse')}>
+        <button onClick={() => go('susu')}>{t('susu.tab')}</button>
+      </nav>}
+      {susu && <SusuRoutes/>}
+      <section className="hub-community-view" hidden={susu}>
+        <div ref={slot} style={{ flex:1, minHeight:0, display:'grid', placeItems:'center' }}>
+          {!desktop ? <a href="https://ap.88480721.xyz/next/" target="_blank" rel="noreferrer">{t('hub.open')}</a>
+            : error ? <div>{error} <button className="button" onClick={() => { fail(''); setReady(false); reload(n=>n+1) }}>{t('common.retry')}</button></div>
+            : !ready && <small>{t('hub.loading')}</small>}
+        </div>
+      </section>
+    </div>
     {mode && <Dialog title={t(choosing?'hub.select':'hub.import')} busy={busy} focusBody close={()=>void finish(false)}
       footer={<><button className="button" disabled={busy} onClick={()=>void finish(false)}>{t('common.cancel')}</button>
       <button className="button primary" disabled={busy || choosing && !selected.length} onClick={()=>void finish(true)}>{t(choosing?'hub.next':'hub.import')}</button></>}>
