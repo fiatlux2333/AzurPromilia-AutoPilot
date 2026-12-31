@@ -1,0 +1,15 @@
+{
+  "id": "example.patrol-request",
+  "version": "1.0.0",
+  "title": "迹影崖谷巡航请求",
+  "author": "APAP Example",
+  "description": "按位置条件或直接请求一轮普通巡航。需安装底图并保留对应线路，核对目标后再次确认才启动。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": {
+    "plugin.json": "9d4380a8d569a73cabcd88952cb20e9dc9d7dd300663ba7c464fb5a435cccf33"
+  }
+}

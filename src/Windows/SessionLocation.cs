@@ -6,8 +6,8 @@ namespace Apap.Windows;
 
 internal static class SessionLocation
 {
-    internal static bool Allowed(string directory) =>
-        NormalLabel(RuntimeDirectory.Locate(directory, "apap_child_session_host.exe")) &&
+    internal static bool Allowed(string hostPath) =>
+        NormalLabel(hostPath) &&
         NormalLabel(Environment.ProcessPath ?? throw new InvalidOperationException());
 
     static bool NormalLabel(string path)

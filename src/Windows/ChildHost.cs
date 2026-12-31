@@ -9,16 +9,17 @@ namespace Apap.Windows;
 
 public sealed class ChildHost : IAsyncDisposable
 {
-    const string HostName = "apap_child_session_host.exe";
-    static string HostPath => RuntimeDirectory.Locate(AppContext.BaseDirectory, HostName);
-
     // Keep the entire self-contained entry point locked through the handshake.
     internal sealed class VerifiedHost : IDisposable
     {
         readonly List<FileStream> files = [];
+        internal string HostPath { get; }
 
-        public VerifiedHost()
+        public VerifiedHost() : this(RuntimeDirectory.LocateHost(AppContext.BaseDirectory)) { }
+
+        internal VerifiedHost(string hostPath)
         {
+            HostPath = hostPath;
             using var manifest = typeof(ChildHost).Assembly.GetManifestResourceStream("ChildHost.sha256")!;
             using var reader = new StreamReader(manifest);
             try
@@ -65,9 +66,9 @@ public sealed class ChildHost : IAsyncDisposable
     {
         using var verified = new VerifiedHost();
         if (HostRunning()) throw new InvalidOperationException("session.busy");
-        using var process = Process.Start(new ProcessStartInfo(HostPath, "--restore-startup")
+        using var process = Process.Start(new ProcessStartInfo(verified.HostPath, "--restore-startup")
         {
-            WorkingDirectory = Path.GetDirectoryName(HostPath)!, UseShellExecute = false, CreateNoWindow = true
+            WorkingDirectory = Path.GetDirectoryName(verified.HostPath)!, UseShellExecute = false, CreateNoWindow = true
         }) ?? throw new IOException("session.hostStart");
         if (process.WaitForExit(15000)) return process.ExitCode == 0;
 
@@ -80,7 +81,7 @@ public sealed class ChildHost : IAsyncDisposable
 
     internal static bool HostRunning(int ownPid = 0)
     {
-        var matches = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(HostName));
+        var matches = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(RuntimeDirectory.HostName));
         try { return matches.Any(p => p.Id != ownPid && !p.HasExited); }
         finally { foreach (var p in matches) p.Dispose(); }
     }
@@ -96,12 +97,11 @@ public sealed class ChildHost : IAsyncDisposable
             startup.Experimental = system.Experimental;
             if (!system.Ok) throw new InvalidOperationException(system.Reason);
             Trace.TraceInformation("Child session: {0}, experimental={1}", system.Detail, system.Experimental);
-            var path = HostPath;
             using var verified = new VerifiedHost();
             token.ThrowIfCancellationRequested();
             if (HostRunning()) throw new InvalidOperationException("session.busy");
             using var parent = Process.GetCurrentProcess();
-            var host = current = new Connection(path, reason => Lost?.Invoke(reason), startup, parent.SessionId);
+            var host = current = new Connection(verified.HostPath, reason => Lost?.Invoke(reason), startup, parent.SessionId);
             try
             {
                 var env = await host.SendAsync(new { cmd = "check_env" }, token).ConfigureAwait(false);

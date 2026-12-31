@@ -1,6 +1,7 @@
 """NEXT publications use separate storage and v92's authenticated user IDs."""
 import hashlib
 import json
+import os
 import sqlite3
 import time
 import uuid
@@ -16,6 +17,12 @@ from app.next_validation import clean_route, read_pack
 
 router = APIRouter(prefix="/api/next")
 ROOT = DATA_DIR / "next-hub"
+COMMUNITY = os.getenv("APAP_COMMUNITY_PREVIEW") == "1"
+INVITED = set(os.getenv("APAP_PLUGIN_AUTHORS", "").split(","))
+
+
+def plugin_author(user):
+    return bool(user and (user["is_admin"] or str(user["id"]) in INVITED))
 
 
 @contextmanager
@@ -115,7 +122,11 @@ def resources(manage: bool = False, user=Depends(get_current_user)):
         owner = item.pop("owner")
         item.update(json.loads(item.pop("meta")), author=authors.get(owner, "用户"), mine=uid == owner)
         items.append(item)
-    return {"items": items, "user": user and {"name": user["display_name"], "admin": bool(user["is_admin"])}}
+    result = {"items": items, "user": user and {"name": user["display_name"], "admin": bool(user["is_admin"])}}
+    if COMMUNITY:
+        result["community"] = True
+        result["canSubmitPlugin"] = plugin_author(user)
+    return result
 
 
 def serialize(routes):

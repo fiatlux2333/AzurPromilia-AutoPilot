@@ -6,6 +6,7 @@ namespace Apap.Desktop;
 internal static class Program
 {
     private static Dictionary<string, string> _words = [];
+    internal const string Instance = @"Global\ApapNext.Workbench";
     private static readonly string Content = Path.Combine(AppContext.BaseDirectory, "content");
     public static string Text(string key) => _words.GetValueOrDefault(key, key);
 
@@ -19,6 +20,13 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--community-probe"))
+            return Task.Run(() => CommunityProbe.RunAsync(args, Content)).GetAwaiter().GetResult();
+        if (args.Any(a => a is "--run" or "--stop" or "--list"))
+        {
+            LoadText();
+            return Task.Run(() => ExternalClient.RunAsync(args)).GetAwaiter().GetResult();
+        }
         string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "APAP-NEXT");
         int index = Array.IndexOf(args, "--data");
         if (index >= 0 && index + 1 < args.Length) data = Path.GetFullPath(args[index + 1]);
@@ -43,7 +51,7 @@ internal static class Program
                 }
                 catch (ArgumentException) { /* Already exited. */ }
             }
-            using var single = new Mutex(true, @"Global\ApapNext.Workbench", out bool first);
+            using var single = new Mutex(true, Instance, out bool first);
             using var legacy = new Mutex(true, @"Local\ApapNext.Workbench", out bool localFirst);
             const string activation = @"Local\ApapNext.Workbench.Activate";
             if (!first || !localFirst)
@@ -68,6 +76,7 @@ internal static class Program
                 controller.Fault(error.Exception);
             };
             controller.Start();
+            controller.ListenExternal();
             using var restore = new EventWaitHandle(false, EventResetMode.AutoReset, activation);
             var listener = ThreadPool.RegisterWaitForSingleObject(restore, (_, _) =>
             {
@@ -77,7 +86,7 @@ internal static class Program
                 });
             }, null, Timeout.Infinite, false);
             try { return app.Run(); }
-            finally { listener.Unregister(null); }
+            finally { controller.CloseExternal(); listener.Unregister(null); }
         }
         catch (Exception error)
         {

@@ -1,0 +1,13 @@
+{
+  "id": "example.world-signals",
+  "version": "1.0.0",
+  "title": "大世界画面条件检查",
+  "author": "APAP Example",
+  "description": "连续两帧检查战斗迹象，或等待连续三帧同时满足技能栏、骑乘和战斗条件。只观察画面，不操作游戏。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": { "plugin.json": "d5c2d7c44786008050c1d7f41bbc3ba1ef640f354198434fcc61c5cbc3b6573b" }
+}

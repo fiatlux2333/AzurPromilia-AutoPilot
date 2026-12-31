@@ -10,7 +10,7 @@
     {"id":"ap.buildings","all":["buildingList"],"any":["farmTab","buildingCheck"],"exclude":["loading"]},
     {"id":"ap.smelt","all":["produce"],"any":["furnaceTitle","foundryTitle","benchTitle","studioTitle","potTitle","kitchenTitle","spinnerTitle","weaverTitle"],"exclude":["loading"]},
     {"id":"ap.mill","all":["millTitle","produce"],"exclude":["loading"]},
-    {"id":"ap.hatch","all":["hatchTitle","hatchInfo"],"exclude":["loading"]},
+    {"id":"ap.hatch","all":["hatchTitle"],"any":["hatchInfo","eggThumb","eggTop"],"exclude":["loading"]},
     {
       "id": "ap.loading",
       "any": ["loading"]

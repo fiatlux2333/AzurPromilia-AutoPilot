@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppWindow, Archive, Check, Cloud as CloudIcon, FolderOpen, HardDrive, Info, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
+import { AppWindow, Archive, BellRing, Check, Cloud as CloudIcon, FolderOpen, HardDrive, Info, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
 import AboutPanel from './AboutPanel'
+import NotificationSettings from './NotificationSettings'
 import { partyIssue, patrolLimits, PatrolOptions } from './PatrolOptions'
-import SpecialAlertSettings from './SpecialAlertSettings'
 import { receive, request, useActive, useSnapshot } from './bridge'
 import { cloudDefaults } from './cloudView'
 import { ThirdParty } from './Diagnostics'
@@ -22,6 +22,7 @@ const tabs = [
   { key: 'keys', title: t('settings.keys'), icon: Keyboard },
   { key: 'map', title: t('settings.map'), icon: Map },
   { key: 'storage', title: t('storage.title'), icon: HardDrive },
+  { key: 'notify', title: t('settings.notify'), icon: BellRing },
   { key: 'appearance', title: t('settings.appearance'), icon: Palette },
   { key: 'general', title: t('settings.general'), icon: Settings2 },
   { key: 'about', title: t('settings.about'), icon: Info },
@@ -114,8 +115,12 @@ function Device({ settings, update }: SectionProps) {
     <section className="panel panel-section stack">
       <Switch label={t('settings.autoElevate')} help={t('settings.elevateHelp')} checked={settings.autoElevate}
         onChange={autoElevate => update({ autoElevate })} />
+      <Switch label={t('settings.autoStartGame')} help={t('settings.autoStartGameHelp')} checked={settings.autoStartGame}
+        onChange={autoStartGame => update({ autoStartGame })} />
       <Switch label={t('settings.restart')} help={t('settings.restartHelp')} checked={settings.autoRestart}
         onChange={autoRestart => update({ autoRestart })} />
+      <Switch label={t('settings.restartFrozenGame')} help={t('settings.restartFrozenGameHelp')} checked={settings.restartFrozenGame}
+        onChange={restartFrozenGame => update({ restartFrozenGame })} />
       <div className="h-stack bottom">
         <Field label={t('settings.path')} className="fill">
           <input value={settings.gameExe} readOnly placeholder={t('settings.gamePath')} />
@@ -380,7 +385,6 @@ function General({ settings, update }: SectionProps) {
   const { run, busy } = useAction()
   return <>
     <UpdatePanel />
-    <SpecialAlertSettings />
     <SessionRestore clean={settings.sessionClean !== false} change={sessionClean => update({ sessionClean })}
       pads={!!settings.sessionPads} changePads={sessionPads => update({ sessionPads })} />
     <section className="panel panel-section stack">
@@ -459,13 +463,16 @@ function useStorageUsage() {
   }, [revision])
   const tools = (usage?.toolData ?? []).map(data => {
     const { japanese, pack, tool } = data
-    const plugin = home?.plugins.find(p => p.id === tool)
+    const source = data.source ?? (pack ? 'workshop' : 'builtin')
+    const plugin = source === 'builtin' && home?.plugins.find(p => p.id === tool)
     const name = t('storage.toolName', {
       profile: t(japanese ? 'storage.japaneseProfile' : 'storage.defaultProfile'),
-      pack: pack ? t('storage.workshopPack', { pack }) : t('storage.builtin'),
+      pack: source === 'builtin' ? t('storage.builtin')
+        : t(source === 'community' ? 'storage.communityPack' : 'storage.workshopPack', { pack }),
       tool: plugin ? t('storage.pluginName', { name: t(plugin.nameKey), id: tool }) : tool,
     })
-    return { key: JSON.stringify([japanese, pack, tool]), name, target: { japanese, pack, tool }, data }
+    const target = source === 'community' ? undefined : { japanese, source, pack, tool }
+    return { key: JSON.stringify([japanese, source, pack, tool]), name, target, data }
   })
   return { usage, tools, loading, refresh: () => setRevision(n => n + 1) }
 }
@@ -541,11 +548,11 @@ function Storage({ settings, update }: SectionProps) {
   const [confirmed, setConfirmed] = useState(false)
   const [result, setResult] = useState('')
   const storage = useStorageUsage()
-  const cacheTools = storage.tools.filter(row => row.data.cacheFiles > 0)
+  const cacheTools = storage.tools.filter(row => row.target && row.data.cacheFiles > 0)
   const selected = cacheTools.find(row => row.key === selection)
   const scope = storageScopes.find(key => key === selection) ?? 'toolCache'
   const query: Commands['previewStorage'][0] | undefined = scope === 'toolCache'
-    ? selected && { scope, days, ...selected.target } : { scope, days }
+    ? selected?.target && { scope, days, ...selected.target } : { scope, days }
   const history = preview?.history
   const hasItems = history ? history.runs + history.batches + history.discoveries > 0 : !!preview?.count
   const close = () => { setPreview(undefined); setConfirmed(false) }
@@ -557,12 +564,13 @@ function Storage({ settings, update }: SectionProps) {
   const reviewImages = scope === 'images' || scope === 'legacy'
   const cutoffLabel = eggImages ? 'storage.eggBefore' : history || reviewImages ? 'storage.before' : 'storage.modifiedBefore'
   const age = days === 0 ? t('storage.allClosed') : t('storage.olderThan', { days })
+  const notice = !history && preview?.unverified ? t('storage.unverified', { count: preview.unverified.toLocaleString('zh-CN') }) : ''
   async function clean() {
     if (!preview || !confirmed || disabled) return
     try {
       const done = await request('cleanStorage', { id: preview.id })
       setResult(history ? t('storage.done', { runs: history.runs, discoveries: history.discoveries })
-        : t('storage.filesDone', { scope: scopeName, count: done.count, size: fileSize(done.bytes), skipped: done.skipped }))
+        : t('storage.filesDone', { scope: scopeName, count: done.count, size: fileSize(done.bytes), skipped: done.skipped }) + notice)
     } finally {
       storage.refresh()
       close()
@@ -654,13 +662,14 @@ function Storage({ settings, update }: SectionProps) {
           <Fact label={t('storage.reclaimable')}>{fileSize(preview.bytes)}</Fact>
         </>}
       </div>
+      {notice && <p className="warning">{notice}</p>}
       {hasItems ? <>
         <p className="warning">{t(eggImages ? 'storage.eggWarning' : `storage.${scope}Warning`)}</p>
         <label className="storage-consent">
           <input type="checkbox" checked={confirmed} disabled={disabled} onChange={e => setConfirmed(e.target.checked)} />
           {history ? t('storage.consent') : t('storage.fileConsent', { scope: scopeName })}
         </label>
-      </> : <p>{t('storage.empty')}</p>}
+      </> : !notice && <p>{t('storage.empty')}</p>}
     </Dialog>}
   </>
 }
@@ -698,12 +707,12 @@ export default function Preferences({ appearance }: { appearance: AppearanceProp
     })
   }
   const Section = { device: Device, cloud: Cloud, keys: Keys, map: Calibration, storage: Storage, general: General,
-    appearance: null, about: null }[tab]
+    notify: null, appearance: null, about: null }[tab]
   return <div className="page preferences">
     <div className="toolbar">
       <Segments label={t('settings.tabs')} items={tabs} value={tab} onChange={setTab} />
     </div>
-    {tab === 'about' ? <AboutPanel appearance={appearance.value} /> :
+    {tab === 'about' ? <AboutPanel appearance={appearance.value} /> : tab === 'notify' ? <NotificationSettings /> :
       !Section ? <AppearancePanel {...appearance} /> : home && draft ? <>
       <div className="page-scroll fill stack" key={tab}>
         {active && <div className="warning">{t(tab === 'device' ? 'boxes.running' : 'settings.running')}</div>}

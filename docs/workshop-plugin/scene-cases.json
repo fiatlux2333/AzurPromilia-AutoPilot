@@ -1,0 +1,18 @@
+[
+  ["actions.locate.nodes.locate.routes", {}, "community.schema"],
+  ["actions.locate.nodes.locate.routes", {"ap.map":"map"}, "community.schema"],
+  ["actions.locate.nodes.locate.routes", {"ap.world":"world","ap.title":"map"}, "community.schema"],
+  ["actions.locate.nodes.locate.routes", {"ap.world":"world","ap.menu":"menu","ap.map":"locate"}, "community.graph"],
+  ["actions.locate.nodes.locate.routes", {"ap.world":"world","ap.menu":"menu","ap.map":"missing"}, "community.graph"],
+  ["actions.locate.nodes.locate.page", "ap.world", "community.schema"],
+  ["actions.locate.nodes.locate.stableFrames", 0, "community.range"],
+  ["actions.locate.nodes.locate.stableFrames", true, "community.range"],
+  ["actions.locate.nodes.locate.attempts", 4, "community.range"],
+  ["actions.back.nodes.watch.stableFrames", 4, "community.range"],
+  ["actions.back.nodes.watch.attempts", 0, "community.range"],
+  ["actions.back.nodes.watch.attempts", 3, "community.graph"],
+  ["actions.back.nodes.start.timeoutMs", 5001, "community.graph"],
+  ["actions.back.nodes.start.onTimeout", "start", "community.graph"],
+  ["actions.back.nodes.watch.onTimeout", "start", "community.graph"],
+  ["capabilities", [], "community.permission"]
+]

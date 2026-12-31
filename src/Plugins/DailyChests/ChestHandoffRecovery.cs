@@ -1,5 +1,6 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Base;
 using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Plugins.DailyChests;
@@ -70,8 +71,7 @@ public sealed partial class ChestHandoffController
 
     private HandoffStepResult Key(RunContext run, string binding, int duration, int settle)
     {
-        var kind = binding == "interact" || binding == "jump" && duration == _options.TapMs
-            ? InputKind.Tap : InputKind.Hold;
+        var kind = binding == "interact" ? InputKind.Tap : InputKind.Hold;
         run.Send(new(kind, _game.Settings.Bindings[binding], duration));
         _ready = run.NowMs + duration + settle;
         return Pending;
@@ -134,7 +134,7 @@ public sealed partial class ChestHandoffController
         return Pending;
     }
 
-    private HandoffStepResult Recover(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
+    private async ValueTask<HandoffStepResult> RecoverAsync(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
     {
         long now = run.NowMs;
         bool dismountedOrLanded = _dismountTries > 0 || _landed;
@@ -145,51 +145,47 @@ public sealed partial class ChestHandoffController
         {
             if (_flyingSince == 0) _flyingSince = frame.CapturedMs;
             if (frame.CapturedMs - _flyingSince < _options.FlightConfirmMs) return Pending;
-            if (_jump > 0)
+            if (_launchAt != 0)
             {
                 _game.ConfirmLaunch(_launchAt);
-                if (_jump == 3) ObserveRecoveryTarget(run, "launch");
-                _jump = 0;
+                ObserveRecoveryTarget(run, "launch");
+                _launchAt = 0;
             }
             if (Adjust(run, _returnZ)) return Pending;
             if (!scene.CameraDeg.HasValue && TryUnwindBlindSweep(run) is { } unwind) return unwind;
             Locate(frame, scene, run, cancel);
             return Finish(run, true);
         }
-        if (scene.Flying && mountHud == false && _jump == 0)
+        if (scene.Flying && mountHud == false && _launchAt == 0)
             run.Log.Add("dailyChests.recover", $"{_spec.ChestId} ignore_stale_flying_hud mnt=False");
         _flyingSince = 0;
-        if (_jump == 3)
+        if (_launchAt != 0)
         {
             if (now - _launchAt < _options.LaunchTimeoutMs) return Pending;
             if (_attempts > _options.LaunchRetries) return Finish(run, false);
             ObserveRecoveryTarget(run, "launchRetry");
-            _jump = 0;
+            _launchAt = 0;
             ClearWait();
             return Key(run, _attempts == 1 ? "backward" : "right", _options.EscapeMs, _options.LandingSettleMs);
         }
-        if (_jump == 0)
-        {
-            if (!Locate(frame, scene, run, cancel)) return Pending;
-            var (rawG, rawO, dist) = CalibrateStanding(run);
-            cancel.ThrowIfCancellationRequested();
-            _launchAt = run.NowMs;
-            _attempts++;
-            string gText = rawG is { } gv ? $"{gv:F1}" : "n/a";
-            string oText = rawO is { } ov ? $"{ov:F1}" : "n/a";
-            run.Log.Add("dailyChests.recover",
-                $"{_spec.ChestId} takeoff try={_attempts} standZ={_z:F1} chestZ={Chest.Z:F1} returnZ={_returnZ:F1} rawG={gText} rawO={oText} dist={dist:F1}m");
-        }
+        if (!Locate(frame, scene, run, cancel)) return Pending;
+        var (rawG, rawO, dist) = CalibrateStanding(run);
+        long started = run.NowMs;
+        if (!await TakeoffTiming.LaunchAsync(_game, frame, scene, run, cancel).ConfigureAwait(false)) return Pending;
+        long issued = run.NowMs;
+        _launchAt = started;
+        _ready = issued + TakeoffTiming.HoldMs;
+        _attempts++;
+        string gText = rawG is { } gv ? $"{gv:F1}" : "n/a";
+        string oText = rawO is { } ov ? $"{ov:F1}" : "n/a";
+        run.Log.Add("dailyChests.recover",
+            $"{_spec.ChestId} takeoff try={_attempts} standZ={_z:F1} chestZ={Chest.Z:F1} returnZ={_returnZ:F1} rawG={gText} rawO={oText} dist={dist:F1}m");
         ClearWait();
-        _jump++;
-        if (_jump < 3) return Key(run, "jump", _options.TapMs, _options.JumpIntervalMs - _options.TapMs);
         double before = _z;
         _z += _options.LaunchLiftMeters;
-        long issued = run.NowMs;
-        var step = Key(run, "jump", _options.JumpHoldMs, 0);
-        ObserveAction(run, "launchPending", issued, _options.JumpHoldMs, _returnZ, before,
+        ObserveAction(run, "launchPending", issued, TakeoffTiming.HoldMs, _returnZ, before,
             _options.LaunchLiftMeters, null, "jump", fixedLift: true);
-        return step;
+        return Pending;
     }
 
     private void ClearWait()

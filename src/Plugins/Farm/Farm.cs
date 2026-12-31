@@ -31,6 +31,7 @@ public sealed class Farm : IActivity
     private bool _target, _continuous;
     private WorldPoint? _hint;
     private readonly bool _borrowed;
+    private (Route Line, int Index)? BorrowedStation { get; init; }
     private SweepCircuit? _sweep;
     private bool Sweeping => _next == 1 && _sweep is { Returning: false } && !_returnUntil.HasValue;
     public string Label => _route.Name;
@@ -46,7 +47,8 @@ public sealed class Farm : IActivity
         if (p.Station is not { Combat: "normal" }) throw new DataError("farm.badZone");
         var local = p.CenterStop() with { PointId = p.PointId };
         return new(game, atlas, route with { Points = [local], Loop = false },
-            MixedRoute.NormalBattle(route) with { Party = party }, bosses, travel, circuit);
+            MixedRoute.NormalBattle(route) with { Party = party }, bosses, travel, circuit)
+            { BorrowedStation = (route, index) };
     }
 
     public Farm(GameSession game, AtlasInfo atlas, Route route, Job job, KiboSite[] bosses, GroundTravel? shared = null,
@@ -245,14 +247,16 @@ public sealed class Farm : IActivity
                 _hint = run.Live.Pose;
                 _until = resume;
                 _target = resume != 0;
-                if (anchor.Station != null) _game.WatchStation(anchor, _camp?.Site, _camp?.ObserveAfter ?? 0);
+                if (anchor.Station != null) _game.WatchStation(anchor, _camp?.Site, _camp?.ObserveAfter ?? 0,
+                    BorrowedStation ?? (_route, _next));
                 run.Status(resume == 0 ? "farm.travel" : "farm.waiting");
                 return StepResult.Continue;
             }
             if (returning && arrival is Arrival.Skip or Arrival.Unavailable)
             {
                 _returnUntil = null;
-                return run.Unavailable("nav.gap");
+                // Returning uses a mandatory local stop. GroundTravel has recorded the cause for both outcomes.
+                return StepResult.Unavailable;
             }
             if (_game.WatchingStation && (arrival == Arrival.Approaching || Sweeping) && _travel.Measured is {} location)
             {
@@ -320,7 +324,7 @@ public sealed class Farm : IActivity
                     _game.WatchStation(anchor, visit.Site, visit.ObserveAfter);
                     if (visit.Waiting) return WaitForBoss(run, visit);
                 }
-                else _game.WatchStation(anchor, null);
+                else _game.WatchStation(anchor, null, departure: BorrowedStation ?? (_route, _next));
             }
             if (arrival == Arrival.Confirmed && (!_circuits.ContainsKey(index) || point.Station != null) && dwell > 0 && point.Kind == WaypointKind.Stop && point.Travel == Travel.Ground)
             {

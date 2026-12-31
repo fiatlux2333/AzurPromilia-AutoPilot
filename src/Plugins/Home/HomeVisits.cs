@@ -16,6 +16,36 @@ public sealed partial class HomeTask
     private int _readingClicks;
     private NestPlan[] Plans => schedule.Index.Nests ?? [];
     private readonly Dictionary<int, NestPlan> _measuredPlans = [];
+    private enum NestPass { Collect, Fill, Final }
+    private NestPass _pass;
+    private readonly Dictionary<int, (int Free, int Scroll)> _nests = [];
+
+    private void StartNestVisit()
+    {
+        _pass = NestPass.Collect;
+        _nests.Clear();
+        ResetEggList();
+    }
+
+    private void NextNestPass(RunContext run, bool inside)
+    {
+        if (_targets == null) _surveyTargets = true;
+        int open = inside ? _number : 0;
+        _pass = _pass == NestPass.Collect && _nests.Values.Any(n => n.Free > 0) ? NestPass.Fill : NestPass.Final;
+        _targets = EggSelection.PassTargets(_nests, _pass == NestPass.Fill, open);
+        _visited.Clear();
+        _buildings = _scrolls = 0;
+        _lastBottom = null;
+        _scanComplete = false;
+        run.Stage(run.Live with { GoalIndex = 0, Status = _pass == NestPass.Fill ? "hatch.fill" : "hatch.final" },
+            string.Join(',', _targets));
+        if (_targets[0] == open)
+        {
+            _scrolls = _nests[_number].Scroll + 1;
+            Next(Phase.Enter, run);
+        }
+        else Next(Phase.Leave, run, 30000);
+    }
 
     private void BeginVisit(RunContext run)
     {
@@ -23,11 +53,13 @@ public sealed partial class HomeTask
         bool initial = !_started;
         bool refresh = initial && job.Rescan;
         _started = true;
+        _jump = default;
         _buildings = _scrolls = 0;
         _lastBottom = null;
         _scanComplete = _partial = false;
         _visited.Clear();
         _measuredPlans.Clear();
+        if (_hatch) StartNestVisit();
         _targets = null;
         var index = schedule.Index;
         if (!_hatch && index.Mill > 0 && now - index.MillChecked < TimeSpan.FromHours(6))
@@ -47,7 +79,7 @@ public sealed partial class HomeTask
         }
         if (job.Building > 0)
         {
-            _targets = [job.Building];
+            _targets = _hatch && job.VisitNests is { Length: > 0 } due ? due : [job.Building];
             _surveyTargets = true;
         }
         run.Update(run.Live with { GoalIndex = 0, Status = _targets == null ? "home.scanning" : "home.locating" });
@@ -66,27 +98,18 @@ public sealed partial class HomeTask
 
     private StepResult Rescan(RunContext run, bool inside)
     {
+        _jump = default;
         _surveyTargets = false;
         run.Stage("home.rescan");
         _scanComplete = false;
         _targets = null;
         _visited.Clear();
         _measuredPlans.Clear();
+        if (_hatch) StartNestVisit();
         _buildings = _scrolls = 0;
         _lastBottom = null;
         Next(inside ? Phase.Leave : Phase.Search, run, 90000);
         return StepResult.Continue;
-    }
-
-    private static int Seconds(Scene scene, string prefix)
-    {
-        int result = 0;
-        foreach (string key in scene.Hits.Keys)
-        {
-            if (!key.StartsWith(prefix, StringComparison.Ordinal)) continue;
-            if (result != 0 || !int.TryParse(key.AsSpan(prefix.Length), out result)) return 0;
-        }
-        return result;
     }
 
     private StepResult SettleQueue(RunContext run)
@@ -99,7 +122,8 @@ public sealed partial class HomeTask
 
     private StepResult RecheckNest(RunContext run)
     {
-        _egg = 0;
+        if (++_nestRechecks > 4) return Finish(run, "home.partial");
+        if (_pass == NestPass.Fill) ResumeEggList();
         Next(Phase.Inspect, run);
         return StepResult.Continue;
     }
@@ -123,9 +147,9 @@ public sealed partial class HomeTask
         if (free != _idle || Has("readySlot")) return RecheckNest(run);
         if (_slot < 0)
         {
-            int clock = Seconds(scene, "clock0.");
-            var active = Enumerable.Range(0, 25).Where(i => Has("activeEgg" + i)).ToArray();
-            var waiting = Enumerable.Range(0, 25).Where(i => Has("waitingEgg" + i)).ToArray();
+            int clock = scene.QueueSeconds();
+            var active = Has("eggTop") ? Enumerable.Range(0, 25).Where(i => Has("activeEgg" + i)).ToArray() : [];
+            var waiting = Has("eggTop") ? Enumerable.Range(0, 25).Where(i => Has("waitingEgg" + i)).ToArray() : [];
             if ((clock == 0 || waiting.Length != _times.Length - 1) && run.NowMs < _retryUntil)
                 return StepResult.Continue;
             _measured = DateTimeOffset.UtcNow;
@@ -152,7 +176,7 @@ public sealed partial class HomeTask
                     return StepResult.Continue;
                 }
                 if (!Has("selectedEgg" + egg) || Has("incubate")) return StepResult.Continue;
-                int time = Seconds(scene, "eggTime.");
+                int time = scene.BatchSeconds();
                 if (time == 0) return StepResult.Continue;
                 if (_slot == 0) _measured = DateTimeOffset.UtcNow;
                 _times[_slot] = time;
@@ -168,21 +192,13 @@ public sealed partial class HomeTask
     {
         var plan = HomeSchedule.Plan(_number, _times, _scrolls - 1, _measured, lead: job.AutoVisit ? 0 : 30);
         _measuredPlans[_number] = plan;
+        // Publish the reading before arming this nest, even if a later one fails.
+        schedule.Index = HomeSchedule.RecordNest(schedule.Index, plan);
         run.Stage(plan.Ends == null ? "hatch.unknown" : "hatch.planned",
             $"NO.{_number} / [{string.Join(", ", _times)}] s / {plan.Visit.ToLocalTime():MM-dd HH:mm}");
-        return Finish(run, _idle > 0 ? "home.partial" : null);
+        if (job.AutoVisit)
+            armVisit(_number, HomeSchedule.NestAlarm(plan, _claims > 0), plan.Ends == null);
+        return Finish(run);
     }
 
-    private void PublishPlans()
-    {
-        bool full = job.Building == 0 && (_targets == null || _surveyTargets);
-        var index = schedule.Index;
-        var plans = full ? _measuredPlans.Values.AsEnumerable() :
-            Plans.Where(p => !_measuredPlans.ContainsKey(p.Number)).Concat(_measuredPlans.Values);
-        schedule.Index = index with { Scanned = full ? DateTimeOffset.UtcNow : index.Scanned,
-            Nests = plans.OrderBy(p => p.Number).ToArray() };
-        if (job.AutoVisit)
-            foreach (var p in _measuredPlans.Values)
-                armVisit(p.Number, p.Seconds.Length == 0 ? default : p.Ends ?? p.Visit, p.Ends == null);
-    }
 }

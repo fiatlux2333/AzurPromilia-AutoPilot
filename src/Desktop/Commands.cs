@@ -152,24 +152,6 @@ internal sealed partial class Workbench
 
     private int _commands;
 
-    // A playlist read only finishes the operation on failure. The editor reports the local save result.
-    private sealed class ToolOperation(string tool, string action)
-    {
-        private readonly long _started = Environment.TickCount64;
-        public string Action = action;
-        public string? PackId;
-        public string? Version;
-
-        public void Finish(RecentLog log, string result, int? count = null, long? durationMs = null, string breakdown = "")
-        {
-            string detail = $"tool={tool} action={Action} durationMs={durationMs ?? Environment.TickCount64 - _started}";
-            if (PackFiles.ValidName(PackId)) detail += $" pack={PackId}";
-            if (PackFiles.ValidName(Version) && System.Version.TryParse(Version, out _)) detail += $" version={Version}";
-            if (count != null) detail += $" count={count}{breakdown}";
-            log.Add(Action == "importPack" && result == "ok" ? "pack.imported" : "tool.operation", $"{detail} result={result}");
-        }
-    }
-
     public async Task<object?> InvokeAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel)
     {
         string? tool = command switch
@@ -177,6 +159,8 @@ internal sealed partial class Workbench
             "workshop" when body.ValueKind == JsonValueKind.Object && body.TryGetProperty("refresh", out var refresh)
                 && refresh.ValueKind == JsonValueKind.True => "workshop",
             "install" or "activate" or "unsubscribe" or "rollback" or "importPack" or "exportPack" or "playlist" => "workshop",
+            "community" or "importCommunity" or "communityRun" => "community",
+            "start" when body.ValueKind == JsonValueKind.Object && body.TryGetProperty("communityTask", out _) => "community",
             "importRoute" or "importShared" or "exportRoute" or "shareRoute" => "route",
             "exportWorkflow" or "exportPlaylist" => "workflow",
             "mapOverlay" or "combatOverlay" or "updateWiki" or "wikiRestore" => "overlay",
@@ -198,7 +182,7 @@ internal sealed partial class Workbench
                 command == "wikiRestore" && value is int count ? count : null);
             return value;
         }
-        finally { lock (_control) _commands--; }
+        finally { FinishCommand(command, intent); }
     }
 
     private async Task<object?> ExecuteAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel,
@@ -282,6 +266,7 @@ internal sealed partial class Workbench
                 };
                 using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url)
                     { UseShellExecute = true })) return true;
+            case "farmNotifications" or "notifySettings" or "setNotify" or "testNotify": return await NotifyCommand(command, body, cancel).ConfigureAwait(false);
             case "wikiSpecies": return SpeciesNames();
             case "updateWiki":
                 await UpdateWiki(cancel).ConfigureAwait(false);
@@ -424,6 +409,7 @@ internal sealed partial class Workbench
             case "cursorCatalog":
                 return await _kiboResources.CursorCatalog(_root, BundledGameContent, body.GetProperty("refresh").GetBoolean(), cancel);
             case "kiboDetail": return KiboDetail(ReadString(body, "mapId"), body.GetProperty("id").GetInt64());
+            case "communityCancel": return true;
             case "codexList": return CodexState();
             case "codexSetSkill":
                 return CodexSetSkill(ReadString(body, "id"), body.GetProperty("skillCount").GetInt32(),
@@ -546,12 +532,16 @@ internal sealed partial class Workbench
                 or "unsubscribe" or "importPack" or "settings" or "resetTurn" or "cloudConnect" or "cloudDisconnect")
                 throw new DataError("settings.running");
 
+            var confirmed = command == "start" && body.TryGetProperty("communityTask", out _)
+                ? ConfirmCommunityTask(body, intent, operation!) : null;
             if (command is "start" or "explore" or "farmRecordStart")
                 await _engine.WhenStopped(retiringOnly: true).WaitAsync(TimeSpan.FromSeconds(5), cancel).ConfigureAwait(false);
             if (_cloud is not null && command is ("start" or "explore" or "codexScanStart" or "codexFarmStart"))
                 await PrepareCloudAsync(command, intent, cancel).ConfigureAwait(false);
             switch (command)
             {
+                case "community" or "importCommunity" or "communityRun":
+                    return await CommunityAsync(command, body, file, intent, operation!, cancel).ConfigureAwait(false);
                 case "codexScanStart": return StartCodex(false, intent);
                 case "codexFarmStart": return StartCodex(true, intent);
                 case "applyUpdate":
@@ -684,7 +674,8 @@ internal sealed partial class Workbench
                     var workflow = body.TryGetProperty("workflow", out var flow) ? Body<Workflow>(flow) : null;
                     if (_child && workflow?.Shutdown > 0) throw new DataError("session.guard.shutdown");
                     if (workflow?.Shutdown > 0 && file != "confirmed") throw new DataError("wf.cancelledPower");
-                    Start(Body<Job[]>(body.GetProperty("jobs")), intent, workflow);
+                    Start(confirmed == null ? Body<Job[]>(body.GetProperty("jobs")) : [confirmed.Job], intent, workflow,
+                        community: confirmed);
                     return Snapshot(false);
                 case "mark":
                     var position = Body<WorldPoint>(body.GetProperty("position"));

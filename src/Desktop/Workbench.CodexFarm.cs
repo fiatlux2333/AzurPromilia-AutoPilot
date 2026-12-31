@@ -14,16 +14,13 @@ internal sealed partial class Workbench
     private async Task RunCodexFarmAsync(DeviceOptions dev, CancellationToken cancel)
     {
         long runId = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        bool claimed = false;
+        CancellationTokenRegistration release = default;
 
         try
         {
             string locale = string.IsNullOrWhiteSpace(_settings.GameLocale) ? "zh-CN" : _settings.GameLocale;
             string engine = string.IsNullOrWhiteSpace(_settings.OcrEngine) ? "onnx" : _settings.OcrEngine;
-            cancel.ThrowIfCancellationRequested();
-            _device.Claim(runId);
-            claimed = true;
-            using var release = cancel.Register(() => _device.Revoke(runId));
+            release = ClaimCodex(runId, cancel);
             cancel.ThrowIfCancellationRequested();
 
             CodexLog(string.Format(Program.Text("codex.message59"), engine));
@@ -298,7 +295,8 @@ internal sealed partial class Workbench
         }
         finally
         {
-            if (claimed) _device.Revoke(runId);
+            if (release != default) _device.Revoke(runId);
+            release.Dispose();
         }
     }
 

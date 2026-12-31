@@ -41,6 +41,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly RunJournal _journal;
     private readonly Task _recordCleanup;
     private readonly FarmShots _shots;
+    private readonly FarmNotifications _notifications;
     private readonly List<(WorldPoint At, string MapId, long Until)> _cleared = [];
     private readonly Dictionary<string, (WorldPoint At, string MapId, FarmStation Area)> _bossPins = [];
 
@@ -192,11 +193,13 @@ internal sealed partial class Workbench : IAsyncDisposable
             },
             id => _device.Revoke(id), (id, action) => _device.Send(id, action))
         {
-            RecoverInput = (id, cancel) => _cloud is { RecoveringInput: true } cloud ? cloud.RecoverInputAsync(id, cancel) : null
+            RecoverInput = (id, cancel) => _cloud is { RecoveringInput: true } cloud
+                ? cloud.RecoverInputAsync(id, cancel, _settings.RestartFrozenGame) : null
         };
         _cloud = CreateCloud(_settings);
         ConfigureLocalDevice();
         _log.OnAdded = OnLogAdded;
+        _notifications = new(_root, _log);
         _log.OnAdded += ObserveSpecialAlert;
         StartQuickCaptureWriter();
         _chestViewWriter = Task.Run(WriteChestViewsAsync);
@@ -206,20 +209,6 @@ internal sealed partial class Workbench : IAsyncDisposable
             Task.Run(() => ExpireChestViewsAsync(_shotStop.Token)),
             Task.Run(() => _kiboResources.ExpireReviewsAsync(_root, _log, _shotStop.Token)),
             MaintainHistoryAsync(_shotStop.Token));
-    }
-
-    private void ExpirePatrolHistory() =>
-        _journal.ExpireHistory(Patrol.Spec.Id, KiboResources.ScanKinds, _settings.PatrolRetentionDays, DateTimeOffset.UtcNow);
-
-    private async Task MaintainHistoryAsync(CancellationToken cancel)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
-        try
-        {
-            while (await timer.WaitForNextTickAsync(cancel).ConfigureAwait(false))
-                if (!_engine.Active) ExpirePatrolHistory();
-        }
-        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
     }
 
     private void Emergency() => Emergency(false);
@@ -240,6 +229,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             InvalidateControl();
             _homeAlarm.Cancel();
             _codexStop?.Cancel();
+            _communityStop?.Cancel();
             _engine.Stop();
             UnbindIdle();
             _log.Add("task.emergency", source ?? (export ? "F11" : _settings.Device.StopKey.ToString()));
@@ -343,7 +333,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             SeedPartial = _homeSchedule.Index.SeedPurchaseDay == GameDay.Today,
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus, UidOverlayFailed,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = collected.Count } : null,
-            state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
+            state.SnapshotSequence, state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
             state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = options, Coverage = reuse ? null : points, FarmRecording = _farmTape?.Stats,
             RouteName = chest?.Title ?? (state.Plugin is "rewards" or "home" or "daily-chests" or "explore" or "worldLevel" or FarmRecorder.Plugin ? _text(state.RouteName) : state.RouteName),
@@ -391,7 +381,11 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         string key = FaultKey(error, command);
         if (error is not OperationCanceledException && key is not ("error.cancelled" or "ocr.cancelled"))
-            _log.Add(key, $"{command} {RecentLog.ExceptionDetail(error)}".TrimStart(), failure: error is not DataError);
+        {
+            string detail = key == "notify.challenge" && error.Data["notify.detail"] is string trace
+                ? trace : RecentLog.ExceptionDetail(error);
+            _log.Add(key, $"{command} {detail}".TrimStart(), failure: error is not DataError);
+        }
         return key;
     }
 
@@ -401,13 +395,13 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             if (_closed || _maintaining) return;
             _previewRequested = preview && _settings.ShowPreview || _cloud is null && HomeVisitDue;
-            if ((_previewRequested || ChildGame != null) && !Automating)
+            if (_communityStop == null && (_previewRequested || ChildGame != null) && !Automating)
             {
                 if (_cloud is null) BindIdle();
                 _deviceBound = true;
                 _exploration = null;
             }
-            else UnbindIdle();
+            else if (_communityStop == null) UnbindIdle();
             _maintaining = true;
         }
         try
@@ -543,12 +537,16 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
     }
 
-    private void Start(Job[] jobs, int intent, Workflow? workflow, bool revisit = false)
+    private void Start(Job[] jobs, int intent, Workflow? workflow, bool revisit = false, CommunityLaunch? community = null)
     {
-        var settings = _settings;
+        bool destination = community?.Offer.Destination == true;
+        bool limited = destination || community?.Job.Plugin == Rewards.Spec.Id;
+        var settings = limited ? _settings with { SwitchParty = false, AutoRestart = false } : _settings;
         bool cloud = _cloud is not null;
         if (cloud) settings = settings with { AutoRestart = false, GameExe = "", LauncherExe = "" };
-        Action<string> startClient = cloud ? static _ => { } : path => GameDevice.StartClient(path, settings.Device.ProcessName);
+        if (community != null || revisit) settings = settings with { AutoStartGame = false, RestartFrozenGame = false };
+        bool bindClient = !cloud && (settings.AutoStartGame || settings.AutoRestart || settings.RestartFrozenGame);
+        if (bindClient && jobs.Length != 0) ValidateGamePaths(settings);
         Func<bool>? sprint = cloud ? null : GameDevice.ShiftDown;
         bool denoiseMini = settings.UsePatrolDenoise(_child);
         Func<string, RegionDecision?>? navigation = IsJapanese ? JapaneseClient.Navigation : null;
@@ -570,17 +568,19 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             var job = jobs[i];
             ValidateJob(job);
-            if (workflow != null && (job.Loop || job.Plugin == FarmBatch.Spec.Id && job.Rounds == 0)) throw new DataError("error.job");
+            if (workflow != null && job.Loop) throw new DataError("error.job");
             try
             {
                 jobs[i] = _library.CheckPlaylistSource(job);
                 string? map = null;
                 foreach (string id in RoutePurpose.Named(job))
                 {
-                    var stored = _library.Get(id);
+                    var stored = community?.Route ?? _library.Get(id);
                     if (!byMap.TryGetValue(stored.MapId, out var atlas))
                         byMap[stored.MapId] = atlas = _library.AssetsFor(stored.MapId);
                     if (atlas.MapPath == null) throw new DataError("atlas.required");
+                    if (community != null && (id != stored.Id || atlas.Atlas != community.Offer.Atlas))
+                        throw new DataError("community.expired");
                     var route = stored.Checked(atlas.Atlas);
                     if (route.PreviewReason(() => (atlas.Atlas.Version, atlas.Terrain)) is { } reason)
                         throw new DataError(reason);
@@ -595,6 +595,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             catch (DataError error) { jobs[i] = jobs[i] with { StartError = error }; }
         }
+        workflow?.ValidateRounds(jobs);
         workflow?.ValidateRules(jobs, Plugins);
         // A plain queue in which nothing can start reports its first reason instead of starting.
         if (workflow == null && jobs.All(job => job.StartError != null)) throw jobs[0].StartError!;
@@ -627,13 +628,14 @@ internal sealed partial class Workbench : IAsyncDisposable
                 if (!farmCooldowns.TryGetValue(job.Lines!, out var cooldowns))
                     farmCooldowns[job.Lines!] = cooldowns = new(job.FarmSettings?.StationSeconds ?? job.IntervalSec, bosses);
                 return new FarmBatch(lines, () => new GameSession(settings, byMap[map], GameDevice.ReadTextAsync,
-                    () => _device.Status, startClient, true,
+                    () => _device.Status, true,
                     calibration: calibration, speed: cache.Speed, sprint: sprint, fight: true, navigation: navigation,
                     farmSettings: job.FarmSettings)
-                    { CloudDelay = NewCloudDelay(), OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, byMap[map].Atlas) },
+                    { CloudDelay = NewCloudDelay(), OnFarmFind = ReportFarmFind,
+                        OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, byMap[map].Atlas) },
                     _journal, _shots, byMap[map].Atlas,
                     (game, route, index, travel, circuit) => Farm.AtStation(game, byMap[map].Atlas, route, index, travel, bosses, circuit, job.Party),
-                    cooldowns, (at, until) => SpotCleared(at, map, until));
+                    cooldowns, (at, until) => SpotCleared(at, map, until), job.Faults);
             }
             var target = patrol ? byMap[routes[job.RouteId].MapId] :
                 (dailyChests || egg) && GameLibrary.Supported(job.Category) ? _library.AssetsFor(job.Category) : assets;
@@ -641,11 +643,12 @@ internal sealed partial class Workbench : IAsyncDisposable
             var combatBridge = dailyChests ? new DailyChestsCombatBridge() : null;
             var session = new GameSession(egg ? settings with { SwitchParty = false, TravelSprint = false,
                 RejoinFlight = false, CalibrateFlight = false } : settings, target, GameDevice.ReadTextAsync,
-                () => _device.Status, startClient, patrol || dailyChests || egg,
+                () => _device.Status, patrol || dailyChests || egg,
                 combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
                 calibration: calibration, speed: cache.Speed, sprint: sprint,
-                fight: job.Plugin == Farm.Spec.Id, enableScanner: !dailyChests && !egg,
+                fight: job.Plugin == Farm.Spec.Id, enableScanner: !dailyChests && !egg && !limited,
                 navigation: navigation) { CloudDelay = patrol || dailyChests || egg ? NewCloudDelay() : null,
+                    OnFarmFind = job.Plugin == Farm.Spec.Id ? ReportFarmFind : null,
                     OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, target.Atlas) };
             try
             {
@@ -681,19 +684,21 @@ internal sealed partial class Workbench : IAsyncDisposable
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId],
-                                  levelFlight: routes[job.RouteId].Flight, catalog: KiboCatalog(target.Atlas.Id), denoiseMini: denoiseMini)
+                                  levelFlight: routes[job.RouteId].Flight, catalog: destination ? null : KiboCatalog(target.Atlas.Id), denoiseMini: denoiseMini)
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
                               : job.Plugin == WorldLevel.Spec.Id ? new WorldLevel(session, job.Category, job.Quantity)
                               : new HomeHub(session, job, buildings, _homeSchedule, ArmVisit);
             }
             catch { session.Dispose(); throw; }
         }
-        var queue = jobs.Select(job => PrepareHistory(job, routes, denoiseMini)).ToArray();
+        var queue = jobs.Select(job => PrepareHistory(job, routes, denoiseMini, destination)).ToArray();
         lock (_control)
         {
             if (CodexActive) throw new DataError("settings.running");
             if (_interactive) throw new DataError("session.hideFirst");
             if (intent != _intent || _closed) throw new DataError("error.cancelled");
+            if (community != null && (community.Offer.Request != _communityRequest || !SessionIdle))
+                throw new DataError("community.expired");
             if (revisit && _engine.Active) throw new DataError("settings.running");
             if (revisit && _cloud is { Ready: false }) throw new DataError("cloud.notConnected");
             if (_engine.Active && _exploration == null && (workflow != null || _engine.View().Workflow != null))
@@ -702,7 +707,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _exploration = null;
             if (jobs.Length > 0)
             {
-                if (_cloud is null) _device.Configure(settings.Device);
+                if (_cloud is null) _local.Configure(settings.Device, bindClient ? settings.GameExe : null);
                 _deviceBound = true;
             }
             else UnbindIdle();
@@ -720,8 +725,11 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             if (workflow?.Shutdown > 0) _homeAlarm.Cancel();
             generation = _homeAlarm.NewRun();
-            _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown, settings.GameLocale,
-                workflow?.Shutdown > 0 ? null : DueVisits);
+            var prepare = PrepareGame(settings, assets, revisit ? null : PrepareMainDesktop);
+            if (community != null) StartCommunity(community, queue, Create, settings.GameLocale, prepare);
+            else _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown, settings.GameLocale,
+                workflow?.Shutdown > 0 ? null : DueVisits, ReportPatrol,
+                prepareDevice: prepare);
         }
         if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
     }
@@ -755,8 +763,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         var next = ReadSettings(candidate) with { PpOcrV6Migrated = true };
         if ((next.GameLocale == JapaneseClient.Locale) != IsJapanese) throw new DataError("settings.locale");
         if (!_child) GameDevice.CheckShortcuts(_overlayOptions.Shortcuts, next.Device.StopKey);
-        if (next.Cloud?.Enabled != true && next.AutoRestart && !GameDevice.IsClientPath(next.GameExe))
-            throw new DataError("settings.exe");
+        ValidateGamePaths(next);
         var library = _library;
         if (next.GameLocale != _settings.GameLocale)
         {

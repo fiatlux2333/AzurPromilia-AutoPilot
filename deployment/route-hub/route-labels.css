@@ -1,0 +1,88 @@
+.route-meta,
+.route-labels,
+.route-tag {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.route-tag {
+  flex: none;
+  gap: 4px;
+  white-space: nowrap;
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 650;
+  color: var(--sub);
+  background: var(--muted);
+}
+.route-tag.patrol {
+  --tag: #08635f;
+  background: #dcf5ee;
+  color: var(--tag);
+}
+.route-tag.farm {
+  --tag: #6541aa;
+  background: #eee7ff;
+  color: var(--tag);
+}
+[data-theme='dark'] .route-tag.patrol {
+  background: #14443f;
+  color: #96edd7;
+}
+[data-theme='dark'] .route-tag.farm {
+  background: #403161;
+  color: #e2d4ff;
+}
+.cover .route-labels {
+  position: absolute;
+  inset: 10px 48px auto 11px;
+  gap: 5px;
+  z-index: 1;
+}
+.cover .route-labels .route-tag {
+  padding: 5px 8px;
+  color: white;
+  background: var(--tag, #172638e6);
+  box-shadow: 0 1px 4px #141e2a33;
+}
+.detailhead .route-meta {
+  margin-top: 6px;
+}
+.contents button {
+  align-items: center;
+  text-align: left;
+}
+.contents button .route-tag {
+  margin-right: 8px;
+}
+.contents button small {
+  flex: none;
+  margin-left: 8px;
+}
+.route-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .contents button,
+  .picklist label {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 6px;
+  }
+  .picklist label {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .contents button.current:before {
+    display: none;
+  }
+  .contents button small,
+  .picklist small {
+    grid-column: -2 / -1;
+    margin-left: 0;
+    white-space: normal;
+  }
+}

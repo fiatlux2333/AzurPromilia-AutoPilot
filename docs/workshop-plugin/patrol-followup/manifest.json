@@ -1,0 +1,15 @@
+{
+  "id": "example.patrol-followup",
+  "version": "1.0.0",
+  "title": "到达后复核巡航",
+  "author": "APAP Example",
+  "description": "分别手动请求导航和巡航。导航完成后 5 分钟内重新检查位置，靠近起点时才能请求一轮迹影崖谷巡航。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": {
+    "plugin.json": "84485ca8e652cc02155b83e1d78aa99e2eea4c21218aa9b6c2e75b2281357429"
+  }
+}

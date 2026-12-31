@@ -382,7 +382,7 @@ public sealed partial class RunJournal : IAsyncDisposable
     // Store one row per independently measured track. Upgrading a track must never consume
     // another track's evidence. Legacy and weaker rows remain available for inspection.
     public void RecordDiscovery(string origin, string kind, WorldPoint point, string mapId, string detail, int quality,
-        DiscoveryProof? proof = null, DateTimeOffset? observed = null, string? previewKind = null)
+        DiscoveryProof? proof = null, DateTimeOffset? observed = null, string? previewKind = null, Action<long>? inserted = null)
     {
         var now = observed ?? DateTimeOffset.Now;
         var reset = GameDay.Start(GameDay.Of(now));
@@ -433,6 +433,7 @@ public sealed partial class RunJournal : IAsyncDisposable
             evidence.ExecuteNonQuery();
             tx.Commit();
             Interlocked.Increment(ref _revision);
+            if (prior < 0) inserted?.Invoke(id!.Value);
             if ((prior < 0 || previewKind != null && previewKind != kind && prior <= 2) && proof?.Unlocated != true &&
                 (IsNewDiscovery?.Invoke(id!.Value) ?? true))
                 _log.Add(kind, proof?.Estimate == null ? $"{point.X:F1}, {point.Y:F1}" : "");

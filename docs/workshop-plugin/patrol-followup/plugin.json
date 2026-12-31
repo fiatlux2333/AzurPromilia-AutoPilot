@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "capabilities": ["nav.goto", "task.read", "nav.read", "task.patrol"],
+  "actions": {
+    "approach": {
+      "label": "前往巡航起点", "sources": ["manual"], "entry": "move", "parameters": {}, "outputs": {},
+      "nodes": {
+        "move": { "op": "nav.goto", "mapId": "sprout-valley", "mapVersion": "1",
+          "target": { "x": 961.49213404, "y": 557.65174876, "radiusM": 5 } }
+      }
+    },
+    "follow": {
+      "label": "复核到达后请求巡航", "sources": ["manual"], "entry": "last", "parameters": {}, "outputs": {},
+      "nodes": {
+        "last": { "op": "task.result", "action": "approach", "node": "move", "maxAgeSec": 300,
+          "routes": { "done": "near", "partial": "skip", "unavailable": "skip", "failed": "skip", "stopped": "skip", "missing": "skip" } },
+        "near": { "op": "nav.locate", "mapId": "sprout-valley", "mapVersion": "1",
+          "target": { "x": 961.49213404, "y": 557.65174876, "radiusM": 25 },
+          "timeoutMs": 5000, "onMatch": "offer", "onMismatch": "skip", "onTimeout": "skip" },
+        "offer": { "op": "task.patrol", "mapId": "sprout-valley", "routeId": "builtin-23c77363242e" },
+        "skip": { "op": "finish", "status": "partial", "values": {} }
+      }
+    },
+    "review": {
+      "label": "读取巡航结果", "sources": ["manual"], "entry": "last", "parameters": {},
+      "outputs": { "finished": "boolean" }, "outputLabels": { "finished": "整条线路已完成" },
+      "nodes": {
+        "last": { "op": "task.result", "action": "follow", "node": "offer",
+          "routes": { "done": "yes", "partial": "no", "unavailable": "no", "failed": "no", "stopped": "no", "missing": "no" } },
+        "yes": { "op": "finish", "status": "success", "values": { "finished": true } },
+        "no": { "op": "finish", "status": "partial", "values": { "finished": false } }
+      }
+    }
+  }
+}

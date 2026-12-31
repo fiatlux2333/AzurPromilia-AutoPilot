@@ -13,9 +13,11 @@ public sealed class EggReader : IDisposable
     {
         _game = game;
         _words = EggWords.Load(content, game.Settings.GameLocale);
-        _icon = Cv2.ImDecode(File.ReadAllBytes(Path.Combine(content, "icons", "common", "pickup-row.png")),
-            ImreadModes.Grayscale);
+        _icon = LoadPickupIcon(content);
     }
+
+    internal static Mat LoadPickupIcon(string content) =>
+        Cv2.ImDecode(File.ReadAllBytes(Path.Combine(content, "icons", "common", "pickup-row.png")), ImreadModes.Grayscale);
 
     private static PixelRect Area(PixelRect c, int x, int y, int w, int h, bool left = false)
     {
@@ -25,7 +27,9 @@ public sealed class EggReader : IDisposable
             (int)Math.Round(w * k), (int)Math.Round(h * k)).Intersect(c);
     }
 
-    public EggPrompt Prompt(Frame frame)
+    public EggPrompt Prompt(Frame frame) => ReadPickup(frame, _icon);
+
+    internal static EggPrompt ReadPickup(Frame frame, Mat icon)
     {
         // Cover two rows above the single-item prompt and three below the two-item prompt.
         const int left = 1148, width = 52, pad = 22;
@@ -45,14 +49,14 @@ public sealed class EggReader : IDisposable
 
         // Search the entire column so neither a highlighted icon nor a shifted row is clipped.
         using var matches = new Mat();
-        Cv2.MatchTemplate(mask, _icon, matches, TemplateMatchModes.CCoeffNormed);
+        Cv2.MatchTemplate(mask, icon, matches, TemplateMatchModes.CCoeffNormed);
         Span<(double Score, int X, int Y)> icons = stackalloc (double, int, int)[7];
         int count = 0;
         while (count < icons.Length)
         {
             Cv2.MinMaxLoc(matches, out _, out double score, out _, out var hit);
             if (score < EggPrompt.MinScore) break;
-            icons[count++] = (score, left + hit.X + _icon.Width / 2, top + hit.Y + _icon.Height / 2);
+            icons[count++] = (score, left + hit.X + icon.Width / 2, top + hit.Y + icon.Height / 2);
             using var row = matches.RowRange(Math.Max(0, hit.Y - EggPrompt.Pitch / 2),
                 Math.Min(matches.Rows, hit.Y + EggPrompt.Pitch / 2 + 1));
             row.SetTo(Scalar.All(0));

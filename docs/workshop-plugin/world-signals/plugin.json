@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "capabilities": ["scene.read"],
+  "actions": {
+    "battle": {
+      "label": "检查战斗迹象",
+      "sources": ["manual"],
+      "parameters": {
+        "waitMs": { "type": "integer", "label": "单次等待（毫秒）", "min": 1000, "max": 10000, "default": 3000 }
+      },
+      "outputs": { "confirmed": "boolean", "combat": "boolean" },
+      "outputLabels": { "confirmed": "已确认大世界画面", "combat": "识别到战斗迹象" },
+      "entry": "check",
+      "nodes": {
+        "check": {
+          "op": "scene.match", "where": { "combat": true },
+          "timeoutMs": { "param": "waitMs" }, "stableFrames": 2, "attempts": 2,
+          "onMatch": "seen", "onMismatch": "absent", "onTimeout": "unknown"
+        },
+        "seen": { "op": "finish", "status": "success", "values": { "confirmed": true, "combat": true } },
+        "absent": { "op": "finish", "status": "success", "values": { "confirmed": true, "combat": false } },
+        "unknown": { "op": "finish", "status": "partial", "values": { "confirmed": false, "combat": false } }
+      }
+    },
+    "onFoot": {
+      "label": "等待技能栏出现且未见骑乘和战斗迹象",
+      "sources": ["manual"],
+      "parameters": {},
+      "outputs": { "matched": "boolean" },
+      "outputLabels": { "matched": "画面满足条件" },
+      "entry": "watch",
+      "nodes": {
+        "watch": {
+          "op": "scene.match", "where": { "skillHud": true, "mounted": false, "combat": false },
+          "timeoutMs": 5000, "stableFrames": 3, "attempts": 2,
+          "onMatch": "ready", "onTimeout": "unknown"
+        },
+        "ready": { "op": "finish", "status": "success", "values": { "matched": true } },
+        "unknown": { "op": "finish", "status": "partial", "values": { "matched": false } }
+      }
+    }
+  }
+}

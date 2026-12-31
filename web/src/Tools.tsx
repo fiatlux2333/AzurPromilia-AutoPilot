@@ -93,10 +93,10 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
     setPluginFocus(item.id)
     go('workflow')
   }
-  function startOne(item = draft) {
+  function startOne(item: Row, mode: 'normal' | 'immediate') {
     void run(async () => {
-        const { jobs, workflow } = compile({ id: 'tools.' + kind, name: t('task.' + kind), rows: [item] }, [], '')
-        if (kind === 'home' && item !== draft) jobs[0].category = 'immediate'
+      const { jobs, workflow } = compile({ id: 'tools.' + kind, name: t('task.' + kind), rows: [item] }, [], '')
+      if (kind === 'home' && mode === 'immediate') jobs[0].category = mode
       await start(jobs, workflow)
     })
   }
@@ -106,17 +106,17 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
       <div><h2>{name}</h2><p>{t('wf.hint.' + kind)}</p></div>
     </header>
     <fieldset className="plugin-options" disabled={locked || busy} aria-label={name}>
-      <Settings r={draft} patch={patch} compact startOne={startOne} />
+      <Settings r={draft} patch={patch} compact startOne={item => startOne(item, 'immediate')} />
     </fieldset>
     {kind === 'home' && <div className="tool-actions">
       {['now','refresh'].map(action => <button className="button" key={action} disabled={!desktop || locked || busy}
-        onClick={() => startOne({ ...row('home'), rescan: action === 'refresh', home: { ...draft.home!, modules: [], harvest: action === 'now', repeat: false } })}>
+        onClick={() => startOne({ ...row('home'), rescan: action === 'refresh', home: { ...draft.home!, modules: [], harvest: action === 'now', repeat: false } }, 'immediate')}>
         {t('hub.' + action)}</button>)}
     </div>}
     <div className="tool-actions">
       <button className="button" disabled={locked || busy} onClick={add}
         aria-label={t('tools.addNamed', { name })}><Plus size={15} />{t('farm.queue')}</button>
-      <button className="button primary" disabled={!desktop || locked || busy} onClick={() => startOne()}
+      <button className="button primary" disabled={!desktop || locked || busy} onClick={() => startOne(draft, 'normal')}
         aria-label={t('tools.runNamed', { name })}><Play size={14} fill="currentColor" />{t('tools.run')}</button>
     </div>
   </section>
@@ -124,7 +124,7 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
 
 function ToolProgress() {
   const data = useSnapshot()
-  if (!data?.workflow?.plan.startsWith('tools.')) return null
+  if (!data || !(data.workflow ? data.workflow.plan.startsWith('tools.') : data.plugin === 'rewards')) return null
   return <div className="panel tool-progress">
     <StateTag snapshot={data} />
     <Progress data={data} />

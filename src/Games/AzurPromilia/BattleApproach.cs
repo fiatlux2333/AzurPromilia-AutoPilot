@@ -78,8 +78,12 @@ public sealed partial class GameSession
         return true;
     }
 
+    private (LockSweep.Cursor Cursor, bool Rescan, int Misses)? _pullSweep;
+    private int _sweepMisses;
+
     private void ResetApproach(bool keepOrigin = false)
     {
+        _pullSweep = null;
         ClearRescan();
         _boundaryAfter = _pullUntil = _pullAt = _entryUntil = _strafeAfter = 0;
         _positionFrame = -1;
@@ -234,6 +238,7 @@ public sealed partial class GameSession
 
     private bool LeavePull(Scene scene, RunContext run, bool locked, bool distant = false)
     {
+        var pending = _pullSweep;
         string detail = $"slot={_plan!.PullSlot} shots={_shots} locked={locked} remaining={_pullUntil - run.NowMs}ms " +
             $"edge={_edge} stopChase={_stopChase} high={TargetAboveView} star={FarmView.Star} hp={FarmView.Enemy(matchStar: true)?.FillText ?? "-"}";
         run.Release();
@@ -241,6 +246,13 @@ public sealed partial class GameSession
         _battleStart = 0;
         _leftDistant = distant;
         _probeAfter = _releaseUntil = run.NowMs + (distant ? 3000 : 4000);
+        if (!distant && pending is { } sweep)
+        {
+            _sweepMisses = sweep.Misses + 1;
+            if (_sweepMisses >= FarmGuard.MissLimit || !_stationSweep.ResumeAfterMiss(sweep.Cursor))
+                StationSweepEmpty = true;
+            else if (sweep.Rescan) _rescanUntil = _probeAfter + RescanTimeoutMs;
+        }
         run.Log.Add(distant ? "farm.edgeSkip" : "farm.pullMiss", detail);
         if (locked) UnlockForWalk(scene, run, "pull");
         else _walkingLock.Begin(run.NowMs);

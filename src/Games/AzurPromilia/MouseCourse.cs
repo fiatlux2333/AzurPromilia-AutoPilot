@@ -1,3 +1,4 @@
+using Apap.Core;
 using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
@@ -81,7 +82,7 @@ public sealed class MouseCourse
     }
 
     public double? Observe(CameraBearing? map, double? settledArrow, double? initialArrow, long stamp,
-        bool stationaryFlight = false)
+        bool stationaryFlight = false, double? groundCone = null)
     {
         // A clipped turn can take several captures before forward motion supplies an arrow.
         // Credit only the next short interval, never refresh the measured fix or reuse a stale arrow.
@@ -93,22 +94,26 @@ public sealed class MouseCourse
         _verticalAt = stationaryFlight ? stamp : null;
         Source = "mouse";
         RecheckFlight = false;
-        if (map is { Reliable: true } fix)
+        // A live cone can replace the atlas in vetoed ground cells. It must not
+        // train the mouse calibration, which uses atlas-to-atlas turns only.
+        bool atlas = map is { Reliable: true };
+        double? measured = atlas ? map!.Value.Angle : settledArrow == null ? groundCone : null;
+        if (measured is double fix)
         {
             // A single conflicting snapshot must not take over steering. Confirm on another capture.
-            double error = Angle is { } prior ? Math.Abs(Geometry.Turn(prior, fix.Angle)) : 0;
+            double error = Angle is { } prior ? Math.Abs(Geometry.Turn(prior, fix)) : 0;
             bool repeated = _candidate is { } last && stamp > _candidateAt && stamp - _candidateAt <= 450 &&
-                Math.Abs(Geometry.Turn(last, fix.Angle)) <= 6;
+                Math.Abs(Geometry.Turn(last, fix)) <= 6;
             if (error < 21 || repeated)
             {
-                Source = "atlas";
+                Source = atlas ? "atlas" : "raw";
                 _candidate = null;
-                return Anchor(fix.Angle, stamp);
+                return Anchor(fix, stamp);
             }
             // Give the first disputed fix one more capture, not a rolling wait on noisy vision.
             RecheckFlight = _candidate == null && !stationaryFlight && settledArrow == null &&
                 (InitialArrow || error > 42);
-            _candidate = fix.Angle;
+            _candidate = fix;
             _candidateAt = stamp;
         }
         else _candidate = null;
@@ -118,6 +123,21 @@ public sealed class MouseCourse
             return Anchor(arrow, stamp, initialArrow: settledArrow == null);
         }
         return Age(stamp) <= MaxAgeMs ? Angle : null;
+    }
+
+    internal static double? GroundCone(double? primary, double? wide) =>
+        primary is double a && wide is double b && Math.Abs(Geometry.Turn(a, b)) <= 8 ? a : null;
+
+    internal bool WalkFix(WorldPoint start, WorldPoint end, double? arrow, long stamp)
+    {
+        // Only a short, measured forward displacement can replace a lost bearing.
+        if (start.DistanceTo(end) is not (>= 1.4 and <= 4)) return false;
+        double direction = Geometry.Bearing(start, end);
+        if (arrow is double a && Math.Abs(Geometry.Turn(a, direction)) > 30) return false;
+        _candidate = null;
+        Source = "motion";
+        Anchor(direction, stamp);
+        return true;
     }
 
     private double Anchor(double angle, long stamp, bool initialArrow = false)

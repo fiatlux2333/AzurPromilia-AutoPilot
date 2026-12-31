@@ -45,12 +45,16 @@ public static class OverlayWindow
         return !excludeFromCapture || SetWindowDisplayAffinity(window, 0x11);
     }
 
-    public static bool Place(nint window, PixelRect area, bool through)
+    public static bool Place(nint window, PixelRect area, bool through, bool verifyThrough = false)
     {
         const int extended = -20, transparent = 0x20;
         var old = GetWindowLongPtrW(window, extended);
         var next = through ? old | transparent : old & ~transparent;
-        if (next != old) SetWindowLongPtrW(window, extended, next);
+        if (next != old)
+        {
+            SetWindowLongPtrW(window, extended, next);
+            if (verifyThrough && (GetWindowLongPtrW(window, extended) & transparent) != (next & transparent)) return false;
+        }
         return SetWindowPos(window, -1, area.X, area.Y, area.Width, area.Height, 0x10 | 0x400);
     }
 

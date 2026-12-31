@@ -39,7 +39,8 @@ public sealed partial class HomeBuildings
         Clear();
         if (index.SmeltCandidates != null && (now < index.SmeltVerified || now - index.SmeltVerified >= TimeSpan.FromHours(6))) return;
         if (index.Buildings is not { Length: <= 1600 } saved || now < index.BuildingsChecked ||
-            now - index.BuildingsChecked >= TimeSpan.FromHours(6) || saved.Any(b => !Valid(b))) return;
+            now - index.BuildingsChecked >= TimeSpan.FromHours(6) || saved.Any(b => !Valid(b) ||
+                b.LastSeen is { } seen && (seen > now || now - seen >= TimeSpan.FromHours(6)))) return;
         foreach (var b in saved)
         {
             _positions.TryAdd((b.Kind, b.Number), b.Scroll);
@@ -62,12 +63,8 @@ public sealed partial class HomeBuildings
             if (seen.Contains(group.Key) || group.Count() != 1) continue;
             var b = group.First();
             var lastSeen = b.LastSeen ?? previous.BuildingsChecked;
-            if (lastSeen > now) continue;
-            if (!_cells.TryGetValue(b.Number, out int scroll))
-            {
-                if (now - lastSeen >= TimeSpan.FromHours(6)) continue;
-                scroll = b.Scroll;
-            }
+            if (lastSeen > now || now - lastSeen >= TimeSpan.FromHours(6)) continue;
+            int scroll = _cells.GetValueOrDefault(b.Number, b.Scroll);
             _positions[(b.Kind, b.Number)] = scroll;
             _covered[b.Number] = lastSeen;
         }

@@ -1,0 +1,15 @@
+{
+  "id": "example.material-plan",
+  "version": "1.0.0",
+  "title": "材料筹备助手",
+  "author": "APAP Example",
+  "description": "输入库存和每轮收益，估算所需轮数和时间，或反查计划能否达标。仅本地计算，支持保存多套方案。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": {
+    "plugin.json": "25aa5fe11129b860f248310465416555f812abc1b15b92c5af3a193b5a71b114"
+  }
+}

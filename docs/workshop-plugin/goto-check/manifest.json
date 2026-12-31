@@ -1,0 +1,15 @@
+{
+  "id": "example.goto-check",
+  "version": "1.0.0",
+  "title": "指定坐标导航",
+  "author": "APAP Example",
+  "description": "从当前位置前往新芽山谷指定坐标。确认后启动。用相同参数查询最近 15 分钟内的导航结果。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": {
+    "plugin.json": "2ca59731560e34942e55a14850a653f5240cd439be0338b24a20ee6962006bbf"
+  }
+}

@@ -1,14 +1,69 @@
 using System.Text.Json;
 using Apap.Core;
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Farm;
 using Apap.Plugins.ShinyFarm;
 
 namespace Apap.Algorithms;
 
 internal static partial class Program
 {
+    private static void CheckSweepDeparture()
+    {
+        var sweep = new LockSweep();
+        var cursor = new LockSweep.Cursor(1, 2, 35, -1, 160);
+        Check(sweep.ResumeAfterMiss(cursor) && sweep.Current == cursor &&
+            !sweep.ResumeAfterMiss(cursor with { Probe = 4 }),
+            "a miss preserves the scan order and exit bearing, the fourth miss cannot restart the sweep");
+        Check(LockSweep.Decide(1, 424, false, false, true, 0, accumulated: true, cameraReady: true, rescan: true)
+                == SweepDecision.Turn &&
+            LockSweep.Decide(4, 330, false, false, true, 0, accumulated: true, cameraReady: true, rescan: true)
+                == SweepDecision.Turn &&
+            LockSweep.Decide(4, 874, false, false, true, 0, accumulated: true, rescan: true)
+                == SweepDecision.Empty,
+            "post-combat motion cannot trigger combat, even on the last direction or without a camera reading");
+        Check(LockSweep.Decide(1, 90, true, false, false, 0, rescan: true) == SweepDecision.Engage &&
+            LockSweep.Decide(1, 424, false, false, true, 0, accumulated: true) == SweepDecision.Engage,
+            "a visible lock is enough after combat, while opening probes keep fast motion detection");
+        var stop = new Waypoint(100, 100, Station: new(0, 0, Search: "rotate", Combat: "s"));
+        var line = new Route("out", "out", "test", "1", 1,
+            [stop, new(102, 100), new(100, 80)], Purpose: RoutePurpose.Mixed);
+        Check(LockSweep.DepartureYaw(line, 0, stop.Position) == 0 &&
+            LockSweep.DepartureYaw(line, 0, new(92, 100)) == 90 &&
+            LockSweep.DepartureYaw(line, 2, stop.Position) == null,
+            "aim from the measured position, ignoring a reached waypoint and leaving the final stop alone");
+        var takeoff = line with { Points = [stop, new(140, 100, Travel: Travel.Air)] };
+        Check(LockSweep.DepartureYaw(takeoff, 0, new(100, 110)) == 0 &&
+            LockSweep.DepartureYaw(takeoff, 0, stop.Position) == 90 &&
+            LockSweep.DepartureYaw(line with { Points = [stop, new(130, 100, Teleport: new(130, 100))] },
+                0, stop.Position) == null, "return to the launch point before facing the flight, never aim across a teleport");
+
+        static bool CoversAndFaces(int offset)
+        {
+            const double start = 347;
+            double goal = (start + offset) % 360, yaw = start;
+            int sign = LockSweep.ScanDirection(start, goal);
+            for (int probe = 1; probe <= 4; probe++)
+            {
+                double turn = LockSweep.TurnAngle(probe, sign, start, yaw, goal);
+                if (probe < 4 && turn != sign * 90 || Math.Abs(turn) is < 30 or > 180) return false;
+                yaw = (yaw + turn + 360) % 360;
+            }
+            return yaw == goal;
+        }
+        Check(Enumerable.Range(0, 360).All(CoversAndFaces),
+            "every exit bearing keeps all four quadrants and a measurable last lock check");
+        Check(LockSweep.TurnAngle(4, 1, 15, 285, null) == 90 &&
+            LockSweep.TurnAngle(4, -1, 0, 48, 5) == -43 &&
+            LockSweep.AfterTurn(-43, false, 150, true, 0) == SweepDecision.Probe &&
+            LockSweep.AfterTurn(0, false, 150, true, 43) == SweepDecision.Turn &&
+            LockSweep.AfterTurn(0, true, 150, true, 43) == SweepDecision.Engage,
+            "a short exit turn can finish normally but two blocked turns still mean locked");
+    }
+
     private static void MixedRoutes()
     {
+        CheckSweepDeparture();
         var atlas = new AtlasInfo("felis", "3", 800, 600, .25);
         CheckExclusions(atlas);
         var walk = new Route("walk", "walk", atlas.Id, atlas.Version, 1, [new(8, 9), new(9, 10, Station: new(30, 0))]);

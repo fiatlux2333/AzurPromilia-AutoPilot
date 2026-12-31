@@ -121,9 +121,19 @@ internal sealed partial class ScreenAnalysis
 
     private void CatalogScroll(PixelRect grid, int? origin, int slots)
     {
+        if (ScrollThumb("catalog", content.Center.X + Px(241), content.Y + Px(264), content.Y + Px(923),
+            Px(50), Px(1), out bool emptyTrack)) return;
+        if (origin is not int row || slots == 0) return;
+        bool Visible(int y) => y >= grid.Y + Px(68) && y <= grid.Bottom - Px(68);
+        if (Visible(row)) hits["catalogTop"] = grid;
+        // A broken or obscured thumb cannot establish the end of the list.
+        if (!emptyTrack) return;
+        if (Visible(row + Px(156 * ((slots - 1) / 5)))) hits["catalogBottom"] = grid;
+    }
+
+    private bool ScrollThumb(string key, int x, int top, int bottom, int minLength, int tolerance, out bool emptyTrack)
+    {
         // The four-pixel thumb is darker than the recessed track. Its length changes during overscroll.
-        int x = content.Center.X + Px(241);
-        int top = content.Y + Px(264), bottom = content.Y + Px(923);
         int first = bottom, end = top, count = 0, blank = 0;
         for (int y = top; y < bottom; y++)
         {
@@ -135,20 +145,15 @@ internal sealed partial class ScreenAnalysis
             end = y + 1;
         }
 
-        if (count >= Px(50) && end - first - count <= Px(2) && end - first < bottom - top)
+        emptyTrack = count == 0 && blank >= (bottom - top) * 0.95;
+        if (count >= minLength && end - first - count <= Math.Max(Px(2), tolerance) && end - first < bottom - top)
         {
-            var thumb = new PixelRect(content.Center.X + Px(239), first, Px(4), end - first);
-            hits["catalogThumb"] = thumb;
-            if (first <= top + Px(1)) hits["catalogTop"] = thumb;
-            if (end >= bottom - Px(1)) hits["catalogBottom"] = thumb;
-            return;
+            var thumb = new PixelRect(x - Px(2), first, Px(4), end - first);
+            hits[key + "Thumb"] = thumb;
+            if (first <= top + tolerance) hits[key + "Top"] = thumb;
+            if (end >= bottom - tolerance) hits[key + "Bottom"] = thumb;
+            return true;
         }
-
-        if (origin is not int row || slots == 0) return;
-        bool Visible(int y) => y >= grid.Y + Px(68) && y <= grid.Bottom - Px(68);
-        if (Visible(row)) hits["catalogTop"] = grid;
-        // A broken or obscured thumb cannot establish the end of the list.
-        if (count != 0 || blank < (bottom - top) * 0.95) return;
-        if (Visible(row + Px(156 * ((slots - 1) / 5)))) hits["catalogBottom"] = grid;
+        return false;
     }
 }

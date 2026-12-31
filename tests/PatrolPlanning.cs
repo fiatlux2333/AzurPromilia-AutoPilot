@@ -24,12 +24,21 @@ internal static partial class Program
             JobPlan.RestartIndex(patrol, 0, 1, day.AddDays(1), reset) == null &&
             JobPlan.RestartIndex(jobs, 0, 1, day, reset) == null,
             "roll over a selected patrol once without restarting prior workflow steps");
+        Job[] mixed = [new("reward", ""), patrol[0], patrol[1], new("home", "")];
+        int restart = JobPlan.RestartIndex(mixed, 0, 2, day, reset) ?? -1;
+        Check(restart == 1 && JobPlan.SelectBatch(mixed, restart, null).SequenceEqual(mixed[1..]),
+            "ordinary queue rollover keeps the patrol and remaining jobs only");
+        Check(JobPlan.SelectBatch(mixed, restart, 2).SequenceEqual(patrol[..2]),
+            "workflow rollover stays within the selected step");
         var results = new Dictionary<string, bool> { ["first"] = false, ["green"] = true };
         var selection = jobs.Where(job => !job.SkipCompleted(results)).ToArray();
         var slot = new RunSlot(1, 0, 1, 0);
         Check(slot.Upcoming(selection) is [{ RouteId: "last", Rounds: 2 }], "skip a completed line in the middle");
         Check((slot with { Index = 1 }).Upcoming(selection).Length == 0, "filtered slot has no trailing jobs");
         results["first"] = true;
+        Check(mixed[1].SkipCompleted(results) && mixed[2].SkipCompleted(results) &&
+            JobPlan.RestartIndex(mixed, 0, 1, day, reset) == 1,
+            "yesterday's all-green patrol still has a restart point after the preceding reward");
         Check(jobs.Where(job => !job.SkipCompleted(results)).ToArray() is [{ RouteId: "last" }],
             "skip leading green lines but keep an untried route");
         results["last"] = true;

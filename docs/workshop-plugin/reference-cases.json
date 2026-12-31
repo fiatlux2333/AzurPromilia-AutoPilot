@@ -1,0 +1,35 @@
+[
+  ["capabilities", ["task.mail", "task.read"], "community.permission"],
+  ["capabilities", ["task.daily", "task.read"], "community.permission"],
+  ["capabilities", ["task.patrol", "task.read"], "community.permission"],
+  ["actions.daily.nodes.claim.op", "task.rewards", "community.schema"],
+  ["actions.mail.nodes.claim.category", "daily", "community.schema"],
+  ["actions.mail.nodes.claim.rounds", 2, "community.schema"],
+  ["actions.daily.nodes.claim.onMatch", "claim", "community.schema"],
+  ["actions.daily.outputs", {"claimed":"boolean"}, "community.schema"],
+  ["actions.dailyResult.nodes.compare.condition.left.ref", "compare", "community.graph"],
+  ["actions.dailyResult.nodes.compare.condition.left.ref", "slow", "community.graph"],
+  ["actions.dailyResult.nodes.compare.condition.left.ref", "claim", "community.graph"],
+  ["actions.dailyResult.nodes.compare.condition.left.ref", "missing", "community.graph"],
+  ["actions.dailyResult.nodes.compare.condition.left.field", "skipped", "community.schema"],
+  ["actions.dailyResult.nodes.compare.condition.left.field", "durationMs", "community.schema"],
+  ["actions.dailyResult.nodes.compare.condition.left", {"ref":"last","field":"durationSec"}, "community.schema"],
+  ["actions.dailyResult.nodes.compare.condition.left.fallback", false, "community.schema"],
+  ["actions.dailyResult.nodes.compare.condition.left.fallback", 2147483648, "community.schema"],
+  ["actions.dailyResult.nodes.compare.condition", {"ref":"last","field":"retry","fallback":0}, "community.schema"],
+  ["actions.dailyResult.nodes.normal.values.empty.fallback", false, "community.schema"],
+  ["actions.dailyResult.nodes.normal.values.empty", {"ref":"compare","field":"available"}, "community.schema"],
+  ["actions.dailyResult.nodes.normal.values.empty", {"ref":"last","field":"attempt"}, "community.schema"],
+  ["actions.dailyResult.nodes.slow.values.seconds", {"fn":"add","left":{"ref":"last","field":"durationSec","fallback":-1},"right":1}, "community.range"],
+  ["actions.dailyResult.nodes.normal.values.seconds", {"fn":"ceilDiv","left":1,"right":{"ref":"last","field":"total","fallback":1}}, "community.range"],
+  ["actions.dailyResult", {
+    "label":"分支合流", "sources":["manual"], "entry":"start",
+    "parameters":{}, "outputs":{"known":"boolean"},
+    "nodes":{
+      "start":{"op":"branch","condition":true,"onTrue":"read","onFalse":"end"},
+      "read":{"op":"task.result","action":"daily","node":"claim",
+        "routes":{"done":"end","partial":"end","unavailable":"end","failed":"end","stopped":"end","missing":"end"}},
+      "end":{"op":"finish","status":"success","values":{"known":{"ref":"read","field":"available"}}}
+    }
+  }, "community.graph"]
+]

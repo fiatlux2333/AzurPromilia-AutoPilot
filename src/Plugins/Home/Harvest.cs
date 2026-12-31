@@ -125,6 +125,7 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
         {
             _returning = false;
             _deadline = 0;
+            if (!_confirmed) run.Log.Add("home.claimPending", _completed == 0 ? "building" : "ranch");
             _confirmed = _retried = false;
             _completed++;
             run.Stage(run.Live with { GoalIndex = _completed, Status = "harvest.menu" }, $"{_completed + 1}/3");

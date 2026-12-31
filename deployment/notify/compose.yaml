@@ -1,0 +1,30 @@
+services:
+  apap-notify:
+    build:
+      context: .
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
+    image: apap-notify:v1
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 48
+    mem_limit: 128m
+    environment:
+      APAP_GROUPS: ${APAP_GROUPS:?set APAP_GROUPS}
+    volumes:
+      - ./data:/data
+      - ./adapter.key:/run/secrets/adapter:ro
+    networks: [notify]
+    healthcheck:
+      test: ["CMD", "python", "-B", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/api/notify/v1/health',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 12s
+      start_interval: 3s
+networks:
+  notify:
+    internal: true
+    name: apap-notify

@@ -72,44 +72,84 @@ public sealed partial class CloudDevice : IGameDevice
     public async Task OpenAsync(CancellationToken cancel)
     {
         if (_closing || Volatile.Read(ref _inputClosed) != 0) throw new ObjectDisposedException(nameof(CloudDevice));
+        cancel.ThrowIfCancellationRequested();
         if (_browser is not { IsOpen: true })
         {
             if (_browser is not null) await DisconnectAsync().ConfigureAwait(false);
-            var browser = await _start(cancel).ConfigureAwait(false);
+            var browser = await _start(cancel).WaitAsync(cancel).ConfigureAwait(false);
             AttachBrowser(browser);
         }
     }
 
-    public async Task<CloudPhase> ConnectAsync(CancellationToken cancel = default)
+    private volatile bool _interactive;
+    public bool Interactive { get => _interactive; set => _interactive = value; }
+
+    public bool SurfaceBlocked => SurfaceIssue is "occluded" or "paused" or "size" or "aspect" or "outside" or "sourceAspect";
+
+    // 由引擎确认持续时长。只看串流绑定与帧龄，不比较画面内容。
+    public bool StreamInterrupted => !Interactive && !_closing && _browser is { } browser &&
+        Phase is not (CloudPhase.Login or CloudPhase.Outside or CloudPhase.Ended or CloudPhase.Queue) &&
+        !SurfaceBlocked &&
+        (!browser.IsOpen || Phase == CloudPhase.Error || Phase == CloudPhase.Play && !Ready ||
+            Phase == CloudPhase.Loading && SurfaceIssue is "source" or "element");
+
+    // 只让已断流的内嵌页回大厅，保留配置和登录态。导航前在页面内再次核对。
+    public async Task ReconnectAsync(CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (!Connected || !StreamInterrupted) return;
+        var phase = await ProbeAsync(cancel).ConfigureAwait(false);
+        if (!StreamInterrupted || phase is not (CloudPhase.Play or CloudPhase.Error or CloudPhase.Loading)) return;
+        var sample = phase == CloudPhase.Play ? await Require.SurfaceAsync(cancel).ConfigureAwait(false) : null;
+        if (phase == CloudPhase.Play)
+        {
+            if (sample?.TotalVideoFrames == null) return;
+            await Task.Delay(500, cancel).ConfigureAwait(false);
+            if (!StreamInterrupted) return;
+        }
+        var result = await Require.Page.EvaluateAsync($$"""
+            (() => {
+              const state = window.__apapCloudState?.({action:'inspect'});
+              if (state?.phase === 'play') {
+                const live = window.__apapCloud?.surface?.();
+                if (!live || live.stamp !== {{Json(sample?.Stamp)}} || live.total !== {{Json(sample?.TotalVideoFrames)}}) return false;
+              } else if (state?.phase !== 'error' &&
+                         !(state?.phase === 'loading' && ['source','element'].includes(state.reason))) return false;
+              location.replace('/cloudgame');
+              return true;
+            })()
+            """, 4000, cancel).ConfigureAwait(false);
+        if (result is not { ValueKind: JsonValueKind.True }) return;
+        Apply(CloudPhase.Unknown, surfaceReady: false);
+        DropLatest();
+        await Task.Delay(1000, cancel).ConfigureAwait(false);
+    }
+
+    public async Task<CloudPhase> ConnectAsync(CancellationToken cancel)
     {
         await OpenAsync(cancel).ConfigureAwait(false);
-        var deadline = Now + CloudBrowser.ReadyTimeout.TotalSeconds;
-        bool reloaded = false;
+        double reloadAt = Now + CloudBrowser.ReadyTimeout.TotalSeconds;
         bool resized = false;
         double blockedSince = 0;
-        bool streamWait = false;
         CloudPhase enteredPhase = CloudPhase.Unknown;
         double enteredAt = double.NegativeInfinity;
         int enters = 0;
         while (true)
         {
             cancel.ThrowIfCancellationRequested();
-            var phase = await ProbeAsync(cancel).ConfigureAwait(false);
-            if (phase != CloudPhase.Loading || SurfaceIssue is not ("size" or "aspect" or "outside" or "sourceAspect" or "occluded"))
-                blockedSince = 0;
-            if (phase == CloudPhase.Login)
+            CloudPhase phase;
+            try { phase = await ProbeAsync(cancel).ConfigureAwait(false); }
+            catch (TimeoutException) when (Connected && !cancel.IsCancellationRequested)
             {
-                Apply(phase, surfaceReady: false);
-                return phase;
+                await Task.Delay(500, cancel).ConfigureAwait(false);
+                continue;
             }
+            if (phase != CloudPhase.Loading || !SurfaceBlocked)
+                blockedSince = 0;
+            if (phase == CloudPhase.Queue) reloadAt = double.PositiveInfinity;
             if (phase is CloudPhase.Start or CloudPhase.Resume)
             {
                 Apply(phase, surfaceReady: false);
-                if (!streamWait)
-                {
-                    streamWait = true;
-                    deadline = Now + CloudBrowser.StreamTimeout.TotalSeconds;
-                }
                 if ((phase != enteredPhase || Now - enteredAt >= 15) && enters < 3)
                 {
                     enters++;
@@ -117,31 +157,24 @@ public sealed partial class CloudDevice : IGameDevice
                     enteredAt = Now;
                     await EnterAsync(phase, cancel).ConfigureAwait(false);
                 }
-                if (Now >= deadline) return phase;
                 await Task.Delay(800, cancel).ConfigureAwait(false);
                 continue;
             }
             if (phase == CloudPhase.Loading)
             {
                 Apply(phase, surfaceReady: false);
-                if (SurfaceIssue is "size" or "aspect" or "outside" or "sourceAspect" or "occluded")
+                if (SurfaceBlocked)
                 {
                     if (blockedSince == 0) blockedSince = Now;
-                    if (!resized && Now - blockedSince >= 2 && SurfaceIssue != "occluded")
+                    if (!resized && Now - blockedSince >= 2 && SurfaceIssue is not ("occluded" or "paused"))
                     {
                         resized = true;
                         Report("cloud.phaseProbe", "request player resize");
                         await Require.Page.EvaluateAsync(
                             "window.__apapCloudState?.({action:'resize',phase:'loading'})", 4000, cancel).ConfigureAwait(false);
                     }
-                    if (Now - blockedSince >= 8) return phase;
+                    if (SurfaceIssue is ("occluded" or "paused") && Now - blockedSince >= 8) return phase;
                 }
-                if (!streamWait)
-                {
-                    streamWait = true;
-                    deadline = Now + CloudBrowser.StreamTimeout.TotalSeconds;
-                }
-                if (Now >= deadline) return phase;
                 await Task.Delay(500, cancel).ConfigureAwait(false);
                 continue;
             }
@@ -161,23 +194,15 @@ public sealed partial class CloudDevice : IGameDevice
                     return CloudPhase.Play;
                 }
                 Apply(CloudPhase.Loading, surfaceReady: false);
-                if (!streamWait)
-                {
-                    streamWait = true;
-                    deadline = Now + CloudBrowser.StreamTimeout.TotalSeconds;
-                }
-                if (Now >= deadline) return CloudPhase.Loading;
                 await Task.Delay(300, cancel).ConfigureAwait(false);
                 continue;
             }
             Apply(phase, surfaceReady: false);
-            if (phase is not (CloudPhase.Lobby or CloudPhase.Unknown)) return phase;
-            if (Now >= deadline)
+            if (phase is not (CloudPhase.Lobby or CloudPhase.Unknown or CloudPhase.Queue)) return phase;
+            if (phase == CloudPhase.Lobby && Now >= reloadAt && enters == 0)
             {
-                if (reloaded) return phase;
-                reloaded = true;
+                reloadAt = double.PositiveInfinity;
                 await ReloadAsync(phase, cancel).ConfigureAwait(false);
-                deadline = Now + CloudBrowser.ReadyTimeout.TotalSeconds;
             }
             await Task.Delay(1500, cancel).ConfigureAwait(false);
         }
@@ -391,6 +416,18 @@ public sealed partial class CloudDevice : IGameDevice
         }
     }
 
+    public void SendEntryClick(long lease, Pixel point, long captureId, int durationMs, CancellationToken cancel)
+    {
+        lock (_lifecycle)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (lease >= 0 || Interactive || !Ready || _captureId != captureId || _closing || _inputClosed != 0) return;
+            ClaimLocked(lease, recover: false);
+            cancel.ThrowIfCancellationRequested();
+            Send(lease, new InputAction(InputKind.Click, From: point, DurationMs: durationMs, CaptureId: captureId));
+        }
+    }
+
     public void Claim(long runId) => Claim(runId, recover: false);
 
     public void Claim(long runId, bool recover)
@@ -398,12 +435,17 @@ public sealed partial class CloudDevice : IGameDevice
         lock (_lifecycle)
         {
             if (_closing || _inputClosed != 0 || runId <= 0) return;
-            Invalidate();
-            _recoverTask = recover;
-            if (!recover) _recovery = null;
-            Volatile.Write(ref _owner, runId);
+            ClaimLocked(runId, recover);
         }
         WakeCapture();
+    }
+
+    private void ClaimLocked(long runId, bool recover)
+    {
+        Invalidate();
+        _recoverTask = recover;
+        if (!recover) _recovery = null;
+        Volatile.Write(ref _owner, runId);
     }
 
     public void Revoke(long runId)

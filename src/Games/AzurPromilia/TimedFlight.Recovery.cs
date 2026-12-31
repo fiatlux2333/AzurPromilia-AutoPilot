@@ -16,7 +16,7 @@ public sealed partial class TimedFlight
 
     private async ValueTask Launch(Frame frame, Scene scene, RunContext run, CancellationToken token)
     {
-        if (await TakeoffTiming.LaunchAsync(_game, frame, scene, run, token).ConfigureAwait(false))
+        if (await _launch.LaunchAsync(_game, run, frame, scene, _route, _index, token).ConfigureAwait(false))
             run.Log.Add("nav.takeoff", $"site=start tapMs={TakeoffTiming.TapMs} gapMs={TakeoffTiming.IntervalMs - TakeoffTiming.TapMs} finalMs={TakeoffTiming.HoldMs}");
     }
 

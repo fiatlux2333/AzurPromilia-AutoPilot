@@ -1,0 +1,15 @@
+{
+  "id": "example.world-ready",
+  "version": "1.0.0",
+  "title": "检查大世界页面",
+  "author": "APAP Example",
+  "description": "只读协议样例，仅供本地联调，不得发布。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": {
+    "plugin.json": "de4cfa636564fe1625ecbed1d2a543b55e418f5ddf9e876d682286cd94ed5e1f"
+  }
+}

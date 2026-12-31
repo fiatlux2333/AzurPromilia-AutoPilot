@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "capabilities": ["task.daily", "task.mail", "task.read"],
+  "actions": {
+    "daily": {
+      "label": "领取日常奖励", "sources": ["manual"], "entry": "claim", "parameters": {}, "outputs": {},
+      "nodes": { "claim": { "op": "task.daily" } }
+    },
+    "dailyResult": {
+      "label": "核对日常奖励", "sources": ["manual"], "entry": "last",
+      "parameters": {
+        "limit": { "label": "耗时提醒阈值（秒）", "type": "integer", "min": 1, "max": 600, "default": 30 }
+      },
+      "outputs": { "claimed": "boolean", "empty": "boolean", "seconds": "integer", "slow": "boolean" },
+      "outputLabels": { "claimed": "已确认领取", "empty": "确认无可领项", "seconds": "用时（秒，缺记录为 -1）", "slow": "完成耗时达到阈值" },
+      "nodes": {
+        "last": { "op": "task.result", "action": "daily", "node": "claim", "maxAgeSec": 900,
+          "routes": { "done": "compare", "partial": "unknown", "unavailable": "unknown", "failed": "unknown", "stopped": "unknown", "missing": "unknown" } },
+        "compare": { "op": "branch", "onTrue": "slow", "onFalse": "normal",
+          "condition": { "fn": "gte", "left": { "ref": "last", "field": "durationSec", "fallback": -1 }, "right": { "param": "limit" } } },
+        "slow": { "op": "finish", "status": "success", "values": {
+          "claimed": { "ref": "last", "field": "received" }, "empty": { "ref": "last", "field": "nothingToClaim" },
+          "seconds": { "ref": "last", "field": "durationSec", "fallback": -1 }, "slow": true } },
+        "normal": { "op": "finish", "status": "success", "values": {
+          "claimed": { "ref": "last", "field": "received" }, "empty": { "ref": "last", "field": "nothingToClaim" },
+          "seconds": { "ref": "last", "field": "durationSec", "fallback": -1 }, "slow": false } },
+        "unknown": { "op": "finish", "status": "partial", "values": {
+          "claimed": { "ref": "last", "field": "received" }, "empty": { "ref": "last", "field": "nothingToClaim" },
+          "seconds": { "ref": "last", "field": "durationSec", "fallback": -1 }, "slow": false } }
+      }
+    },
+    "mail": {
+      "label": "领取邮件附件", "sources": ["manual"], "entry": "claim", "parameters": {}, "outputs": {},
+      "nodes": { "claim": { "op": "task.mail" } }
+    },
+    "mailResult": {
+      "label": "核对邮件附件", "sources": ["manual"], "entry": "last",
+      "parameters": {
+        "limit": { "label": "耗时提醒阈值（秒）", "type": "integer", "min": 1, "max": 600, "default": 30 }
+      },
+      "outputs": { "claimed": "boolean", "empty": "boolean", "seconds": "integer", "slow": "boolean" },
+      "outputLabels": { "claimed": "已确认领取", "empty": "确认无可领项", "seconds": "用时（秒，缺记录为 -1）", "slow": "完成耗时达到阈值" },
+      "nodes": {
+        "last": { "op": "task.result", "action": "mail", "node": "claim", "maxAgeSec": 900,
+          "routes": { "done": "compare", "partial": "unknown", "unavailable": "unknown", "failed": "unknown", "stopped": "unknown", "missing": "unknown" } },
+        "compare": { "op": "branch", "onTrue": "slow", "onFalse": "normal",
+          "condition": { "fn": "gte", "left": { "ref": "last", "field": "durationSec", "fallback": -1 }, "right": { "param": "limit" } } },
+        "slow": { "op": "finish", "status": "success", "values": {
+          "claimed": { "ref": "last", "field": "received" }, "empty": { "ref": "last", "field": "nothingToClaim" },
+          "seconds": { "ref": "last", "field": "durationSec", "fallback": -1 }, "slow": true } },
+        "normal": { "op": "finish", "status": "success", "values": {
+          "claimed": { "ref": "last", "field": "received" }, "empty": { "ref": "last", "field": "nothingToClaim" },
+          "seconds": { "ref": "last", "field": "durationSec", "fallback": -1 }, "slow": false } },
+        "unknown": { "op": "finish", "status": "partial", "values": {
+          "claimed": { "ref": "last", "field": "received" }, "empty": { "ref": "last", "field": "nothingToClaim" },
+          "seconds": { "ref": "last", "field": "durationSec", "fallback": -1 }, "slow": false } }
+      }
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import type { Args, CommunityKey, CommunityList, CommunityPanel, CommunityRequest, Outcome } from './communityModel'
 export type Point = { x: number; y: number; z?: number | null }
 export type FlightBand = { start: number; end: number; heights: number[]; floor: number; under?: boolean }
 /** Last accepted world measurement; milliseconds on the capture clock, metres and degrees north-clockwise. */
@@ -140,7 +141,9 @@ export type Settings = {
   ocrEngine: OcrEngine
   bindings: Record<string, string>
   developer: boolean
+  autoStartGame: boolean
   autoRestart: boolean
+  restartFrozenGame: boolean
   gameExe: string
   launcherExe: string
   sessionClean: boolean
@@ -170,7 +173,7 @@ export type Settings = {
 }
 export type FarmOverrides = Partial<Omit<NonNullable<Route['farmOptions']>, 'rounds'>> & {
   findAction?: 'off' | 'skip' | 'pause'
-  fullSearch?: boolean; verifyTeam?: boolean
+  fullSearch?: boolean; verifyTeam?: boolean; ignoreErrors?: boolean
   scan?: boolean; refreshSeconds?: number; bossVisit?: string; stationSeconds?: number
 }
 export type ProductionOrder = { recipe: number; quantity: number; high?: boolean }
@@ -259,6 +262,7 @@ export type OverlayOptions = {
 }
 export type LogLine = { time: string; key: string; detail: string; level?: 'error' | 'warning'; hint?: string }
 export type Snapshot = {
+  snapshotSequence?: number
   farmRecording?: { samples: number; stations: number; flights: number; confirmed: number; relocks: number; missed: number } | null
   cloudDelay?: { networkMs?: number | null; feedbackMs?: number | null; tracking: boolean; active: boolean; confidence?: number; eligible?: number; participated?: number; checks?: number; adjustments?: number; motionPercent?: number } | null
   displaySize?: import('./gameDisplay').GameDisplaySize | null
@@ -339,7 +343,7 @@ export type Snapshot = {
   flying: boolean
   headingDeg?: number | null
   cameraDeg?: number | null
-  cameraSource?: 'atlas' | 'mouse' | 'arrow' | 'raw' | 'lost' | null
+  cameraSource?: 'atlas' | 'mouse' | 'arrow' | 'raw' | 'motion' | 'lost' | null
   confidence: number
   measured: TrackPoint[]
   measuredCount: number
@@ -354,6 +358,16 @@ export type Snapshot = {
   logFocus?: LogLine
   preview?: string | null
 }
+// 子任务结束会回到较小的父任务 runId。仅旧版后端缺少生成序号时沿用原判断。
+type SnapshotOrder = Pick<Snapshot, 'snapshotSequence' | 'runId'>
+export function acceptsSnapshot(last: SnapshotOrder | undefined, next: SnapshotOrder) {
+  const sequence = next.snapshotSequence
+  if (sequence === undefined)
+    return last?.snapshotSequence === undefined && (!last || next.runId === 0 || next.runId >= last.runId)
+  return Number.isSafeInteger(sequence) && sequence >= 0 &&
+    (last?.snapshotSequence === undefined || sequence > last.snapshotSequence)
+}
+
 export type Cycles = Record<string, 'reward.received' | 'reward.none'>
 export type Home = {
   sessionChild?: boolean
@@ -497,7 +511,7 @@ type StorageTool = { japanese: boolean; pack: string; tool: string }
 type StorageQuery =
   | { scope: 'allPatrol'; days: 0 }
   | { scope: 'history' | 'images' | 'legacy' | 'logs' | 'exports' | 'shots' | 'cache' | EggImageScope; days: number }
-  | (StorageTool & { scope: 'toolCache'; days: number })
+  | (StorageTool & { source?: 'builtin' | 'workshop'; scope: 'toolCache'; days: number })
 
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
 export type UpdateProxy = { mode: 'system' | 'direct' | 'http' | 'socks5'; port: number }
@@ -549,9 +563,25 @@ export interface CodexState {
   logs: string[]
 }
 
+export type NotifyKind = 'email' | 'discord' | 'weCom' | 'feishu' | 'serverChan' | 'webhook'
+export type NotifyMail = { from: string; host: string; port: number; startTls: boolean }
+export type NotifyTarget = { id: string; kind: NotifyKind; address: string; secret: string; hint?: string; mail?: NotifyMail }
+export type NotifyOptions = { targets: NotifyTarget[]; events: string[] }
 export type AlertSound = { enabled: boolean; count: number; name?: string }
+export type FarmNotificationState = {
+  enabled: boolean; webhook: boolean; host?: string; signed: boolean; endpoint?: string
+  state: 'none' | 'waiting' | 'claimed' | 'bound'; code?: string; expires: number
+  nick?: string; user?: string; group?: string; challenge?: string; receiving?: boolean
+}
 
 export interface Commands {
+  notifySettings: [void, NotifyOptions]
+  setNotify: [NotifyOptions, NotifyOptions]
+  testNotify: [NotifyTarget, NotifyOptions]
+  farmNotifications: [{
+    op: 'read' | 'toggle' | 'relay' | 'webhook' | 'start' | 'status' | 'confirm' | 'unbind' | 'save' | 'clear' | 'endpoint'
+    enabled?: boolean; challenge?: string; url?: string; secret?: string
+  }, FarmNotificationState]
   alertSound: [void, AlertSound]
   chooseAlertSound: [void, AlertSound]
   setAlertSound: [{ enabled?: boolean; count?: number; reset?: boolean }, AlertSound]
@@ -642,7 +672,7 @@ export interface Commands {
   exportRoute: [ById, string | null]
   exportWorkflow: [import('./workflowPlan').WorkflowFile, string | null]
   exportPlaylist: [{ jobs: Job[] }, string | null]
-  start: [{ jobs: Job[]; workflow?: import('./workflowPlan').Schedule }, Snapshot]
+  start: [{ jobs: Job[]; workflow?: import('./workflowPlan').Schedule } | { communityTask: string }, Snapshot]
   explore: [{ mapId: string; mode: ExploreOptions }, Snapshot]
   mapOverlay: [OverlayOptions & { reset?: boolean }, Snapshot]
   combatOverlay: [CombatDisplay, Snapshot]
@@ -670,11 +700,12 @@ export interface Commands {
     partial: boolean
     groups: Record<string, { count: number; bytes: number }>
     eggDetails: Record<EggImageScope, { missing: number; orphan: number; unavailable: boolean }>
-    toolData: (StorageTool & { state: number; evidence: number; cache: number; cacheFiles: number; unknown: number })[]
+    toolData: (StorageTool & { source?: 'builtin' | 'workshop' | 'community';
+      state: number; evidence: number; cache: number; cacheFiles: number; unknown: number })[]
     toolRuns: { plugin: string; count: number; oldest: number }[]
   }]
   previewStorage: [StorageQuery, {
-    id: string; cutoff: string; count: number; bytes: number
+    id: string; cutoff: string; count: number; bytes: number; unverified?: number
     history?: {
       batches: number; runs: number; defaultRuns: number; japaneseRuns: number
       samples: number; moduleLogs: number; discoveries: number; reviewed: number; archiveRows: number
@@ -688,6 +719,10 @@ export interface Commands {
   mark: [{ position: Point; detail: string; mapId: string }, Discovery]
   reviewDiscovery: [{ id: number; mapId: string; state: ReviewState }, boolean]
   deleteMark: [{ id: number }, boolean]
+  community: [CommunityRequest, CommunityList | CommunityPanel]
+  importCommunity: [void, CommunityList | null]
+  communityRun: [CommunityKey & { entry: string; args: Args }, Outcome]
+  communityCancel: [void, boolean]
   workshop: [{ refresh: boolean }, Work[]]
   playlist: [ById, Job[]]
   workflowResult: [{ result: WorkflowResult; count: number; durationMs: number; sourcePack?: Version; action?: 'exportWorkflow' | 'exportPlaylist' }, boolean]

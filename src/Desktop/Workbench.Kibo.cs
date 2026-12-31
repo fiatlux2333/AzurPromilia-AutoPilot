@@ -12,7 +12,11 @@ internal sealed partial class Workbench
     private void ObserveSpecialAlert(LogLine entry)
     {
         if (entry.Key is "discovery.verified" or "farm.special" or "farmShiny.hit.minimap" or "farmShiny.hit.screen")
+        {
             Volatile.Write(ref _specialAlertAt, Environment.TickCount64);
+            if (entry.Key == "discovery.verified")
+                ReportFind(null, entry.Detail.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        }
     }
 
     private readonly KiboResources _kiboResources = new();

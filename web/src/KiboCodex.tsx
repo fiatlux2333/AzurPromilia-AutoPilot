@@ -1,5 +1,5 @@
 import { t } from './text'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Circle, Play, RefreshCw, Search, Sparkles, Square, Swords } from 'lucide-react'
 import { desktop, request, useActive } from './bridge'
 import type { CodexEntry, CodexState } from './model'
@@ -29,15 +29,20 @@ export default function KiboCodex() {
   const active = useActive()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<FilterMode>('all')
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<'scan' | 'farm' | 'stop' | null>(null)
+  const sequence = useRef(0)
+  const busy = pending !== null
+  const scanning = state.scanning || pending === 'scan'
+  const farming = state.farming || pending === 'farm'
   const [editing, setEditing] = useState<{ entry: CodexEntry; skill: string; star: string } | null>(null)
 
   async function refresh() {
+    const id = sequence.current
     try {
       const res = await request('codexList')
-      if (res) setState(res)
+      if (id === sequence.current && res) setState(res)
     } catch (err) {
-      report(err)
+      if (id === sequence.current) report(err)
     }
   }
 
@@ -46,34 +51,29 @@ export default function KiboCodex() {
   }, [])
 
   useEffect(() => {
-    if (!state.scanning && !state.farming) return
+    if (busy || (!state.scanning && !state.farming)) return
     const timer = window.setInterval(() => {
       void refresh()
     }, 800)
     return () => window.clearInterval(timer)
-  }, [state.scanning, state.farming])
+  }, [busy, state.scanning, state.farming])
 
-  async function toggleScan() {
-    setBusy(true)
+  async function toggle(mode: 'scan' | 'farm') {
+    const stop = mode === 'scan' ? scanning : farming
+    const command = mode === 'scan'
+      ? (stop ? 'codexScanStop' : 'codexScanStart')
+      : (stop ? 'codexFarmStop' : 'codexFarmStart')
+    const id = ++sequence.current
+    setPending(stop ? 'stop' : mode)
     try {
-      const res = await request(state.scanning ? 'codexScanStop' : 'codexScanStart')
-      if (res) setState(res)
+      const res = await request(command)
+      if (id === sequence.current && res) setState(res)
     } catch (err) {
+      if (id !== sequence.current) return
       report(err)
+      void refresh()
     } finally {
-      setBusy(false)
-    }
-  }
-
-  async function toggleFarm() {
-    setBusy(true)
-    try {
-      const res = await request(state.farming ? 'codexFarmStop' : 'codexFarmStart')
-      if (res) setState(res)
-    } catch (err) {
-      report(err)
-    } finally {
-      setBusy(false)
+      if (id === sequence.current) setPending(null)
     }
   }
 
@@ -151,18 +151,18 @@ export default function KiboCodex() {
             <RefreshCw size={14} />
           </button>
           <button
-            className={'button compact ' + (state.scanning ? 'stop' : 'primary')}
-            disabled={!desktop || busy || (active && !state.scanning) || state.farming}
-            onClick={() => void toggleScan()}
+            className={'button compact ' + (scanning ? 'stop' : 'primary')}
+            disabled={!desktop || pending === 'stop' || (active && !scanning) || farming}
+            onClick={() => void toggle('scan')}
           >
-            {state.scanning ? <><Square size={13} fill="currentColor" /> {t('codex.stopScan')}</> : <><Play size={13} fill="currentColor" /> {t('codex.scan')}</>}
+            {scanning ? <><Square size={13} fill="currentColor" /> {t('codex.stopScan')}</> : <><Play size={13} fill="currentColor" /> {t('codex.scan')}</>}
           </button>
           <button
-            className={'button compact ' + (state.farming ? 'stop' : 'primary')}
-            disabled={!desktop || busy || (active && !state.farming) || state.scanning}
-            onClick={() => void toggleFarm()}
+            className={'button compact ' + (farming ? 'stop' : 'primary')}
+            disabled={!desktop || pending === 'stop' || (active && !farming) || scanning}
+            onClick={() => void toggle('farm')}
           >
-            {state.farming ? <><Square size={13} fill="currentColor" /> {t('codex.stopFarm')}</> : <><Swords size={13} /> {t('codex.farm')}</>}
+            {farming ? <><Square size={13} fill="currentColor" /> {t('codex.stopFarm')}</> : <><Swords size={13} /> {t('codex.farm')}</>}
           </button>
         </div>
       </section>

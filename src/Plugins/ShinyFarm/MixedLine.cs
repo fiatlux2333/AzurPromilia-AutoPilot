@@ -24,7 +24,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
     private HomeLeg _home;
     private bool _started, _landing;
     private bool _returningToStart;
-    private int _retriedIndex = -1;
+    private int _retriedIndex = -1, _realignedIndex = -1;
     public int UnverifiedBosses { get; private set; }
     public int Skipped { get; private set; }
     private bool _hadReady;
@@ -267,8 +267,9 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         {
             bool onRing = action.Kind == "s" && _home == HomeLeg.None && _nextStop < _stops.Length;
             int revivals = game.Revivals;
+            bool walkingBack = _moving == _ground && action.Kind == "takeoff";
             var arrival = await _moving.AdvanceAsync(frame, run, cancel,
-                checkParty: action.Kind == "s", guardWalk: !_returningToStart && action.GuardWalk(point)).ConfigureAwait(false);
+                checkParty: action.Kind == "s", guardWalk: !_returningToStart && (walkingBack || action.GuardWalk(point))).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             if (engine.Shiny != null) return FarmStep.Shiny;
             if (arrival == Arrival.Review) return FarmStep.Review;
@@ -289,12 +290,31 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             if (!Departed && Reached > 0 && run.Live.Pose is { } here && here.DistanceTo(route.Points[0].Position) > route.Points[0].Radius)
                 Departed = true;
             if (arrival == Arrival.Approaching) return FarmStep.Running;
+            if (arrival == Arrival.Reapproach && _realignedIndex != Reached)
+            {
+                // Keep the takeoff command pending. Do not replay the station or its actions.
+                _realignedIndex = Reached;
+                run.Release();
+                _moving = _ground;
+                _ground.Target(Reached, run.Live.Pose, false, false, point with { Kind = WaypointKind.Stop });
+                run.Stage(run.Live with { Status = "farmShiny.launchReturn", Rejoin = null }, $"point={Reached + 1}");
+                return FarmStep.Running;
+            }
+            if (walkingBack && arrival == Arrival.Confirmed)
+            {
+                _moving = null;
+                _started = false;
+                _finishedFrame = frame?.Sequence ?? -1;
+                return FarmStep.Running;
+            }
             if (arrival == Arrival.Skip && _moving.GroundGap && _cursor == 0 && action.Kind == "ground")
                 return RecoverGround(frame, run, cancel);
             if (arrival != Arrival.Confirmed)
             {
-                if (_moving != _flight || run.FailureReason is not ("nav.launchFailed" or "nav.stillMounted" or "nav.flightLost"))
-                    return FarmStep.Failed;
+                if (arrival == Arrival.Reapproach) run.Fail("farmShiny.launchDrift", $"point={Reached + 1}");
+                bool retry = walkingBack ? run.FailureReason is "nav.gap" or "nav.stalled" or "nav.flightTimeout" :
+                    _moving == _flight && run.FailureReason is "nav.launchFailed" or "nav.stillMounted" or "nav.flightLost" or "farmShiny.launchDrift";
+                if (!retry) return FarmStep.Failed;
                 if (Reached < VisitedThrough && _refreshAt is long cleared) RecordRefresh(run, cleared);
                 return FarmStep.FlightFailed;
             }

@@ -18,9 +18,8 @@ public sealed partial class TimedFlight : IRouteTravel
     private int _continuity;
     private long _noPromptAt;
     private long _lastInteract;
-    private long _launchedAt;
+    private readonly Base.TakeoffCheck _launch = new();
     private bool _departureHandled;
-    private long? _settlingSince;
     private bool _reviewing;
     private readonly PatrolRotation _rotation;
     private long _missingFlightAt;
@@ -106,9 +105,9 @@ public sealed partial class TimedFlight : IRouteTravel
         _movement.Reset(newTarget: true, keepMotion: carry,
             keepBearing: continuous && _wasControlling && point.Travel == Travel.Air && point.Teleport == null);
         _interactions = 0;
-        _settlingSince = null;
+        _launch.Reset();
         _reviewing = false;
-        _launchedAt = _missingFlightAt = 0;
+        _missingFlightAt = 0;
         _departureHandled = false;
         _lastInteract = _noPromptAt = 0;
         _atDestination = false;
@@ -131,7 +130,7 @@ public sealed partial class TimedFlight : IRouteTravel
         if (_return?.Point is { } point) _position.ReacquireNear(point);
         else _position.Reset(_wasControlling ? null : _target?.Teleport, departure: _target);
         _reviewing = false;
-        _settlingSince = null;
+        _launch.Reobserve();
         _missingFlightAt = 0;
         _vertical.StopPulse(releasedAt ?? Environment.TickCount64);
         _lastInteract = _noPromptAt = 0;
@@ -165,7 +164,11 @@ public sealed partial class TimedFlight : IRouteTravel
             run.Fail(blocked);
             return Arrival.Unavailable;
         }
-        if (scene == null || frame == null) return Arrival.Approaching;
+        if (scene == null || frame == null)
+        {
+            _launch.LostView();
+            return Arrival.Approaching;
+        }
         if (_route.Flight)
         {
             _vertical.Advance(frame.CapturedMs);
@@ -196,7 +199,9 @@ public sealed partial class TimedFlight : IRouteTravel
             Reobserve();
         }
         var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs), panelHandled: _route.Flight);
-        if (!_game.IsCurrent(frame)) return Arrival.Approaching;
+        bool current = _game.IsCurrent(frame);
+        if (!current || state != LocationState.Measured) _launch.LostView();
+        if (!current) return Arrival.Approaching;
         if (state == LocationState.Unavailable)
             return _return?.Point != null ? _return.Review(run, "location") : Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)
@@ -281,14 +286,15 @@ public sealed partial class TimedFlight : IRouteTravel
             }
             if (scene.Flying)
             {
+                if (!_departureHandled) _launch.Log(run, frame, scene, _route, _index, _launch.Started == 0 ? "hover" : "confirmed");
                 run.Status("nav.flying");
-                bool compensate = !_departureHandled && _launchedAt == 0 && _position.Teleported && _index == 0;
+                bool compensate = !_departureHandled && _launch.Started == 0 && _position.Teleported && _index == 0;
                 if (!_departureHandled && _index == 0)
                 {
                     _height.Restore(_height.Origin, Altitude.TakeoffHeight - (compensate ? Altitude.HoverCompensation : 0));
                     run.Log.Add("nav.flightHeight", $"line={_route.Id} point=1 event=departure mode=timed hover={compensate} origin={_height.Origin:F2} z={EstimatedZ:F2}");
                 }
-                if (!_departureHandled && _launchedAt != 0) _game.Speed.Launch(_launchedAt);
+                if (!_departureHandled && _launch.Started != 0) _game.Speed.Launch(_launch.Started);
                 _departureHandled = true;
                 if (compensate && (target.HoldTarget != null || target.HoldMeters != null ||
                     target.AltitudeMode == AltitudeMode.Smooth || target.AltitudeSeconds < 0))
@@ -301,19 +307,14 @@ public sealed partial class TimedFlight : IRouteTravel
                 }
                 return FinishFlight(target, run, compensate ? Altitude.HoverCompensation : 0);
             }
-            if (_launchedAt != 0)
-                return run.NowMs - _launchedAt < 3500 ? Arrival.Approaching : Skip(run, "nav.launchFailed");
-            _settlingSince ??= run.NowMs;
-            // The mounted and flight indicators can lag the first world frame after teleportation.
-            long stable = run.NowMs - _settlingSince.Value;
-            if (stable < 450 || scene.Mounted && stable < 1800)
+            var step = _launch.Check(_game, run, frame, scene, mixed: false, retry: !_knownDeparture);
+            if (step == Base.LaunchStep.Wait) return Arrival.Approaching;
+            if (step != Base.LaunchStep.Press)
             {
-                run.Status("nav.checkFlight");
-                return Arrival.Approaching;
+                bool mounted = step == Base.LaunchStep.Mounted;
+                _launch.Log(run, frame, scene, _route, _index, mounted ? "mounted" : "missingFlight");
+                return Skip(run, mounted ? "nav.stillMounted" : "nav.launchFailed");
             }
-            if (scene.Mounted) return Skip(run, "nav.stillMounted");
-            run.Status("nav.takeoff");
-            _launchedAt = run.NowMs;
             await Launch(frame, scene, run, token).ConfigureAwait(false);
             return Arrival.Approaching;
         }
@@ -412,7 +413,7 @@ public sealed partial class TimedFlight : IRouteTravel
         _actionMode = action.Mode;
         run.Log.Add("nav.flightHold", $"point={_index + 1} mode={_actionMode} speed={_game.Speed.Effective(at):F0} ref={seconds:F3}s hold={action.Hold:F3}s extra={extra:F1}m " +
             $"estimate={action.Meters:F3} line={_route.Id} startZ={EstimatedZ:F2} targetZ={EstimatedZ + action.Meters:F2} residual={residual:F3} " +
-            $"panel={_game.Speed.Estimate?.Panel.ToString() ?? "fallback"} tp={_position.Teleported} launched={_launchedAt != 0}");
+            $"panel={_game.Speed.Estimate?.Panel.ToString() ?? "fallback"} tp={_position.Teleported} launched={_launch.Started != 0}");
     }
 
     private double? TargetLift(Waypoint point, int index, double? current)

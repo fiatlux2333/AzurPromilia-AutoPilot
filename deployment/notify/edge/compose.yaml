@@ -1,0 +1,31 @@
+name: apap-notify-nlb
+services:
+  gateway:
+    image: nginx@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311
+    entrypoint: [nginx, -g, "daemon off;"]
+    user: "101:101"
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 64m
+    pids_limit: 32
+    ports:
+      - "${NOTIFY_BIND_IP:?set NOTIFY_BIND_IP}:18080:8080"
+      - "${NOTIFY_BIND_IP:?set NOTIFY_BIND_IP}:18443:8443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./runtime/web:/web:ro
+      - ./runtime/nlb:/active:ro
+    networks: [default, relay]
+  certbot:
+    profiles: [acme]
+    image: certbot/certbot@sha256:6ecf82dd49f983423048074226c1202eb80ff630e71ebcfd9025d1d994121dad
+    volumes:
+      - ./runtime/web:/web
+      - ./runtime/acme:/etc/letsencrypt
+networks:
+  relay:
+    external: true
+    name: apap-notify

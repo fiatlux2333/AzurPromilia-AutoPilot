@@ -3,7 +3,7 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-public enum Arrival { Approaching, Confirmed, Skip, Unavailable, Review }
+public enum Arrival { Approaching, Confirmed, Skip, Unavailable, Review, RetryTeleport, Reapproach }
 
 /// <summary>One destination at a time. A transport request never advances the waypoint itself.</summary>
 public sealed partial class GroundTravel : IRouteTravel
@@ -21,9 +21,9 @@ public sealed partial class GroundTravel : IRouteTravel
     private int _continuity;
     private long _noPromptAt;
     private long _lastInteract;
-    private long _launchedAt;
+    private readonly Base.TakeoffCheck _launch = new();
+    private bool RetryTeleportOnLaunchFailure { get; init; }
     private bool _departureHandled;
-    private long? _atOriginSince;
     private bool _reviewing;
     private readonly PatrolRotation _rotation;
     public PatrolRotation Rotation => _rotation;
@@ -68,13 +68,13 @@ public sealed partial class GroundTravel : IRouteTravel
     // Only generated segments carry signed, stationary hold commands.
     public static GroundTravel ForStationaryCommands(GameSession game, AtlasInfo atlas, Route segment,
         double mountedTeleportLiftMeters, double groundLaunchAdjustSeconds,
-        Func<double, double, double, double?>? stationaryHold = null)
+        Func<double, double, double, double?>? stationaryHold = null, bool retryTeleportOnLaunchFailure = false)
     {
         if (segment.SpatialVersion != null || segment.Points.Any(p => p.AltitudeMode != AltitudeMode.Stop))
             throw new DataError("route.flight");
         return new(game, atlas, segment, (Math.Clamp(mountedTeleportLiftMeters, 0, 12),
             double.IsFinite(groundLaunchAdjustSeconds) ? Math.Clamp(groundLaunchAdjustSeconds, -10, 10) : 0),
-            stationaryHold: stationaryHold);
+            stationaryHold: stationaryHold) { RetryTeleportOnLaunchFailure = retryTeleportOnLaunchFailure };
     }
 
     // Two movement profiles share the same measured position throughout the line. Only
@@ -99,7 +99,8 @@ public sealed partial class GroundTravel : IRouteTravel
         _planner = new GroundPlanner(atlas, route, game.NavMesh, executing: position != null);
         if (game.Fights && !route.Flight)
             game.CombatGround = new(_planner.CombatLayers(), _planner.Layers);
-        _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed) { Locator = game.Locator, Delay = game.CloudDelay };
+        _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed)
+            { Locator = game.Locator, Delay = game.CloudDelay, WideHud = game.WideHud };
         _movement.OnRelease = at =>
         {
             EndMovingHold(at);
@@ -152,11 +153,9 @@ public sealed partial class GroundTravel : IRouteTravel
         _movement.Reset(newTarget: true, keepMotion: carry,
             keepBearing: continuous && keepMotion && _wasControlling && point.Travel == Travel.Air && point.Teleport == null);
         _interactions = 0;
-        _atOriginSince = null;
         _reviewing = false;
-        _launchedAt = _missingFlightAt = 0;
-        _launchAttempts = 0;
-        _onFoot.Reset();
+        _missingFlightAt = 0;
+        _launch.Reset();
         _departureHandled = false;
         _lastInteract = _noPromptAt = 0;
         _atDestination = false;
@@ -185,14 +184,15 @@ public sealed partial class GroundTravel : IRouteTravel
         _game.Scanner?.Reset();
         _movement.Reset();
         bool restartOrigin = (Spatial || (_route.Flight && _target?.Teleport != null)) && _index == 0 && !_departureHandled;
-        if (restartOrigin && !Mixed) _launchedAt = 0;
-        _onFoot.Reset();
-        if (!Mixed)
+        _launch.Reobserve();
+        // A lost frame during a launch must not silently buy another TP and two more attempts.
+        if (!Mixed && _launch.Started != 0 && !_departureHandled && _target is { } origin)
+            _position.ReacquireNear(origin.Position);
+        else if (!Mixed)
             _position.Reset(_wasControlling && !restartOrigin ? null : _target?.Teleport, departure: _target,
                 requireTeleport: restartOrigin);
         _reviewing = false;
         _dwellStart = null;
-        _atOriginSince = null;
         _missingFlightAt = 0;
         EndMovingHold(releasedAt ?? Environment.TickCount64);
         _movingLimit = null;
@@ -247,7 +247,7 @@ public sealed partial class GroundTravel : IRouteTravel
         }
         if (scene == null || frame == null)
         {
-            if (Mixed) _onFoot.Reset();
+            _launch.LostView();
             EndMovingHold(run.NowMs, run);
             _movement.SuspendFlight();
             return Arrival.Approaching;
@@ -280,7 +280,7 @@ public sealed partial class GroundTravel : IRouteTravel
         bool current = _game.IsCurrent(frame);
         if (state != LocationState.Measured || !current)
         {
-            if (Mixed) _onFoot.Reset();
+            _launch.LostView();
             EndMovingHold(run.NowMs, run);
             _movement.SuspendFlight();
             if (Spatial && _vertical.Pending && !_vertical.Ascending && _atDestination)
@@ -418,16 +418,26 @@ public sealed partial class GroundTravel : IRouteTravel
 
         if (target.Kind == WaypointKind.Takeoff && _descentStop == null)
         {
-            if (remaining > target.Radius)
+            if (!inRadius)
             {
-                return Skip(run, "nav.originFar");
+                if (!Mixed || _index == 0) return Skip(run, "nav.originFar");
+                if (_launch.RecheckingPosition(frame.CapturedMs))
+                {
+                    run.Status("nav.checkFlight");
+                    return Arrival.Approaching;
+                }
+                bool walk = Base.LaunchWindow.CanWalkBack(remaining, target.Radius,
+                    !scene.Mounted && !scene.Flying && !scene.InCombat, _launch.Started);
+                run.Stage("farmShiny.launchCheck", $"point={_index + 1} phase=outside distance={remaining:F3} " +
+                    $"radius={target.Radius:F3} mounted={scene.Mounted} flying={scene.Flying} walk={walk}");
+                return walk ? Arrival.Reapproach : Skip(run, "farmShiny.launchDrift");
             }
             if (scene.Flying)
             {
-                if (Mixed && !_departureHandled) LogLaunch(run, frame, scene, _launchedAt == 0 ? "hover" : "confirmed");
+                if (!_departureHandled) _launch.Log(run, frame, scene, _route, _index, _launch.Started == 0 ? "hover" : "confirmed");
                 run.Status("nav.flying");
-                bool compensate = !_departureHandled && _launchedAt == 0 && _position.Teleported && _index == 0;
-                bool groundLaunch = !_departureHandled && _launchedAt != 0;
+                bool compensate = !_departureHandled && _launch.Started == 0 && _position.Teleported && _index == 0;
+                bool groundLaunch = !_departureHandled && _launch.Started != 0;
                 double liftAtOrigin = 0;
                 if (compensate && (Spatial || Mixed))
                 {
@@ -437,9 +447,9 @@ public sealed partial class GroundTravel : IRouteTravel
                 }
                 else if (groundLaunch)
                 {
-                    _game.Speed.Launch(_launchedAt);
-                    long age = frame.CapturedMs - _launchedAt;
-                    if (age >= 0 && age <= (Mixed ? 4700 : 3500))
+                    _game.Speed.Launch(_launch.Started);
+                    long age = frame.CapturedMs - _launch.Started;
+                    if (age >= 0 && age <= Base.LaunchWindow.RetryUntilMs)
                     {
                         (_plannedZ, _) = FlightHeight.Begin(_height, _launchGround, false);
                     }
@@ -469,33 +479,21 @@ public sealed partial class GroundTravel : IRouteTravel
                 }
                 return FinishFlight(target, run, lift);
             }
-            if (_launchedAt != 0 && !Mixed)
-                return run.NowMs - _launchedAt < 3500 ? Arrival.Approaching : Skip(run, "nav.launchFailed");
-            if (_launchedAt != 0 && CheckLaunch(run, frame, scene) is { } waiting) return waiting;
-            _atOriginSince ??= run.NowMs;
-            // The mounted and flight indicators can lag the first world frame after teleportation.
-            long stable = run.NowMs - _atOriginSince.Value;
-            if (_launchedAt == 0 && (stable < 450 || scene.Mounted && stable < 1800))
+            var step = _launch.Check(_game, run, frame, scene, Mixed, retry: true);
+            if (step == Base.LaunchStep.Wait) return Arrival.Approaching;
+            if (step != Base.LaunchStep.Press)
             {
-                run.Status("nav.checkFlight");
-                return Arrival.Approaching;
+                bool mounted = step == Base.LaunchStep.Mounted;
+                string phase = Mixed ? (_launch.Started == 0 ? "blocked" : "failed") : (mounted ? "mounted" : "missingFlight");
+                _launch.Log(run, frame, scene, _route, _index, phase);
+                if (RetryTeleportOnLaunchFailure && _index == 0 && target.Teleport != null)
+                    return Arrival.RetryTeleport;
+                return Skip(run, mounted ? "nav.stillMounted" : "nav.launchFailed");
             }
-            if (scene.Mounted)
-            {
-                if (Mixed) LogLaunch(run, frame, scene, "blocked");
-                return Skip(run, "nav.stillMounted");
-            }
-            run.Status("nav.takeoff");
             double? ground = Spatial || Mixed ? DepartureFloor(here, target) : null;
             if (Spatial && ground == null) return Skip(run, "nav.heightUnavailable");
-            _launchedAt = run.NowMs;
-            if (Mixed)
-            {
-                _launchAttempts++;
-                LogLaunch(run, frame, scene, "before");
-            }
-            if (await Base.TakeoffTiming.LaunchAsync(_game, frame, scene, run, token).ConfigureAwait(false))
-                _launchGround = ground;
+            _launchGround = ground;
+            await _launch.LaunchAsync(_game, run, frame, scene, _route, _index, token).ConfigureAwait(false);
             return Arrival.Approaching;
         }
         // Only overlap the part of the change that clears the sampled terrain.

@@ -16,7 +16,8 @@ public sealed record Settings(
     bool CalibrateFlight = false, bool RejoinFlight = false, string LauncherExe = "", bool TravelSprint = false,
     bool SessionClean = true, CloudSettings? Cloud = null, bool SessionPads = false,
     bool PatrolDenoise = false, bool ChildPatrolDenoise = true,
-    bool DailyChestsCaptureViews = true, bool MaskUid = false)
+    bool DailyChestsCaptureViews = true, bool MaskUid = false,
+    bool AutoStartGame = false, bool RestartFrozenGame = false)
 {
     public bool UsePatrolDenoise(bool child) => child ? ChildPatrolDenoise : PatrolDenoise;
 
@@ -80,6 +81,9 @@ public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph 
     AtlasInfo Atlas, string? MapPath, NavMeshPack? NavMesh = null)
 {
     public KiboSite[] Teleports { get; internal init; } = [];
+    // Pins without a landing lead to another map, such as the city pins drawn on the valley map.
+    public NearTeleport? NearestTeleport(WorldPoint point) => NearTeleport.Find(
+        Teleports.Concat(BossStarts).Where(t => t.Landing != null).Select(t => (t.Label, new WorldPoint(t.X * Atlas.MetersPerPixel, t.Y * Atlas.MetersPerPixel))), point, Atlas.UnitsPerMeter);
     // Boss panels have their own name checks. Never offer these pins for healing.
     public KiboSite[] BossStarts { get; internal init; } = [];
     internal Lazy<TerrainGrid?>? Relief { get; init; }

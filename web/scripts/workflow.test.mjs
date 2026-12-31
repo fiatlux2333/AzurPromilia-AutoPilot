@@ -1,7 +1,7 @@
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { appendJobs, compile, copy, flatten, fromJob, insert, playlistForExport, readWorkflow, row, seedAction, switchWorldMap, valid, workflowFile, worldLevels, worldMaps } from '../src/workflowPlan.ts'
+import { appendJobs, attendedIssue, compile, copy, dismissMigration, findPlan, flatten, fromJob, homeMigration, insert, migrateHome, parseLibrary, playlistForExport, readWorkflow, row, seedAction, serializeLibrary, switchWorldMap, valid, workflowFile, worldLevels, worldMaps } from '../src/workflowPlan.ts'
 import { parseQueue } from '../src/queueMemory.ts'
 import { listedRoutes, sortedRoutes, transferRoute } from '../src/map/routeOrder.ts'
 
@@ -148,6 +148,63 @@ test('daily chests preserve segment order, map and resume while old rows run the
   const saved = readWorkflow(JSON.stringify(workflowFile(plan(...rows), '')), []).plan
   assert.deepEqual(compile(saved, [], '').jobs, jobs)
   assert.deepEqual(compile(plan(row('dailyChests')), [], '').jobs, [jobs[2]])
+})
+
+test('home migration reports only removed and newly disabled rows across both branches', () => {
+  const old = row('hatch')
+  const rule = { source: old.id, field: 'remainingTime', op: 'exists', value: '' }
+  const child = row('mail')
+  const branch = { ...row('condition'), rules: [rule], body: [child, row('smelt')], alternate: [row('mill')] }
+  const off = { ...row('wait'), enabled: false, when: rule }
+  const bound = { ...row('wait'), target: 'seconds', binding: { ...rule, op: 'bind', source: child.id } }
+  const hubTask = { ...hub('mill'), bindings: { quantity: { ...rule, op: 'bind', source: off.id } } }
+  const rows = [old, branch, off, bound, hubTask, { ...row('harvest'), enabled: false }, row('daily')]
+  const original = structuredClone(rows)
+  const migrated = migrateHome(rows)
+  assert.deepEqual(rows, original)
+  assert.deepEqual(migrated[homeMigration], {
+    removed: ['hatch', 'smelt', 'mill', 'harvest'], disabled: ['condition', 'wait', 'home'],
+  })
+  assert.deepEqual(flatten(migrated.rows).map(r => [r.kind, r.enabled]), [
+    ['condition', false], ['mail', true], ['wait', false], ['wait', false], ['home', false], ['daily', true],
+  ])
+  const file = workflowFile(plan(...rows), '')
+  const imported = readWorkflow(JSON.stringify(file), [plan()]).plan
+  assert.deepEqual(imported[homeMigration], migrated[homeMigration])
+  assert.equal(imported.rows[2].binding.source, imported.rows[0].body[0].id)
+  const library = appendJobs({ plans: [imported], selected: imported.id }, [{ plugin: 'rewards', category: 'daily', routeId: '', rounds: 1, resume: false }])
+  assert.equal(library.plans[0][homeMigration], imported[homeMigration])
+  const saved = JSON.parse(JSON.stringify(library)).plans[0]
+  assert.deepEqual(Object.keys(saved).sort(), ['id', 'name', 'rows'])
+  assert.deepEqual(migrateHome(saved.rows), { rows: saved.rows })
+  assert.equal(readWorkflow(JSON.stringify(workflowFile(saved, '')), []).plan[homeMigration], undefined)
+})
+
+test('saving another plan preserves unread migrations by id until dismissed', () => {
+  const plans = [plan(row('hatch')), { ...plan(row('mill')), id: 'other' }, { ...plan(row('smelt')), id: 'third' }]
+  const initial = parseLibrary(JSON.stringify({ plans, selected: 'plan' }))
+  const edited = appendJobs(initial, [{ plugin: 'rewards', category: 'mail', routeId: '', rounds: 1, resume: false }])
+  const saved = JSON.parse(serializeLibrary(edited))
+  assert.deepEqual(Object.keys(saved.plans[1]).sort(), ['id', 'name', 'rows'])
+  saved.plans.reverse()
+  saved.pendingHome.third.disabled = ['unknown']
+  const restored = parseLibrary(JSON.stringify(saved))
+  assert.equal(restored.plans[0][homeMigration], undefined)
+  assert.deepEqual(restored.plans[1][homeMigration], { removed: ['mill'], disabled: [] })
+  assert.deepEqual(restored.plans[2][homeMigration], { removed: ['hatch'], disabled: [] })
+  assert.equal(workflowFile(restored.plans[1], '').plan[homeMigration], undefined)
+  const closed = dismissMigration({ ...restored, selected: 'other' })
+  const next = parseLibrary(serializeLibrary(closed))
+  assert.equal(next.plans[1][homeMigration], undefined)
+  assert.deepEqual(next.plans[2][homeMigration], restored.plans[2][homeMigration])
+  assert.equal('pendingHome' in JSON.parse(serializeLibrary(dismissMigration({ ...next, selected: 'plan' }))), false)
+})
+
+test('retired loop from the old queue leaves no surviving unchecked task', () => {
+  const { jobs } = parseQueue(JSON.stringify([{ plugin: 'hatch', loop: true, rounds: 1, resume: false }]))
+  const migrated = migrateHome(jobs.map(fromJob))
+  assert.deepEqual(migrated[homeMigration], { removed: ['hatch'], disabled: [] })
+  assert.deepEqual(migrated.rows, [])
 })
 
 test('home daily template imports and compiles without local routes', () => {
@@ -519,4 +576,19 @@ test('egg selection preserves the map, fixed nests and optional suspects through
   assert.ok(!check({ ...selected, targets: ['a', 'a'] }))
   assert.ok(!check({ ...selected, map: 'other' }))
   assert.ok(!check({ ...selected, route: 'unrelated' }))
+})
+
+test('external commands name a saved plan exactly and never choose between repeated names', () => {
+  const saved = [{ id: 'a', name: 'Daily', rows: [] }, { id: 'b', name: ' Twice ', rows: [] }, { id: 'c', name: 'Twice', rows: [] }]
+  assert.equal(findPlan(saved, 'Daily').id, 'a')
+  assert.equal(findPlan(saved, 'c').id, 'c')
+  assert.throws(() => findPlan(saved, 'daily'), /cli\.notFound/)
+  assert.throws(() => findPlan(saved, 'Twice'), /cli\.duplicate/)
+})
+
+test('external commands refuse plans that need somebody at the screen, ignoring disabled rows', () => {
+  const confirm = { ...row('patrol'), route: 'a', confirm: true }
+  assert.equal(attendedIssue(plan({ ...row('loop'), body: [confirm] })), 'cli.confirm')
+  assert.equal(attendedIssue(plan({ ...confirm, enabled: false }, row('mail'), row('shutdown'))), '')
+  assert.equal(attendedIssue(plan(row('mail'), { ...row('shutdown'), enabled: true })), 'cli.shutdown')
 })

@@ -1,0 +1,144 @@
+[
+  [
+    "capabilities",
+    [],
+    "community.permission"
+  ],
+  [
+    "capabilities",
+    [
+      "state.write",
+      "scene.read"
+    ],
+    "community.permission"
+  ],
+  [
+    "presets",
+    false,
+    "community.schema"
+  ],
+  [
+    "actions.plan.nodes.check.condition",
+    1,
+    "community.schema"
+  ],
+  [
+    "actions.plan.nodes.check.onFalse",
+    "check",
+    "community.graph"
+  ],
+  [
+    "actions.plan.nodes.bonus.condition",
+    {
+      "param": "none"
+    },
+    "community.schema"
+  ],
+  [
+    "actions.plan.nodes.bonus.condition",
+    {
+      "param": "rate"
+    },
+    "community.schema"
+  ],
+  [
+    "actions.plan.nodes.normal.values.minutes",
+    {
+      "fn": "pow",
+      "left": 1,
+      "right": 8
+    },
+    "community.schema"
+  ],
+  [
+    "actions.plan.nodes.normal.values.minutes",
+    {
+      "fn": "sub",
+      "left": -2147483648,
+      "right": 1
+    },
+    "community.range"
+  ],
+  [
+    "actions.plan.nodes.normal.values.minutes",
+    {
+      "fn": "mul",
+      "left": {
+        "param": "goal"
+      },
+      "right": {
+        "param": "goal"
+      }
+    },
+    "community.range"
+  ],
+  [
+    "actions.plan.nodes.normal.values.runs",
+    {
+      "fn": "ceilDiv",
+      "left": 1,
+      "right": {
+        "param": "owned"
+      }
+    },
+    "community.range"
+  ],
+  [
+    "actions.plan.nodes.normal.values.runs",
+    {
+      "fn": "add",
+      "left": false,
+      "right": 1
+    },
+    "community.schema"
+  ],
+  [
+    "actions.plan.nodes.normal.values.runs",
+    {
+      "fn": "min",
+      "left": {
+        "fn": "add",
+        "left": 1,
+        "right": {
+          "fn": "mul",
+          "left": {
+            "fn": "ceilDiv",
+            "left": {
+              "fn": "sub",
+              "left": {
+                "param": "goal"
+              },
+              "right": {
+                "param": "owned"
+              }
+            },
+            "right": {
+              "fn": "mul",
+              "left": {
+                "param": "rate"
+              },
+              "right": 1
+            }
+          },
+          "right": {
+            "param": "minutes"
+          }
+        }
+      },
+      "right": 2
+    },
+    "community.schema"
+  ],
+  [
+    "actions.plan.outputLabels",
+    {
+      "minutes": "only"
+    },
+    "community.schema"
+  ],
+  [
+    "actions.budget.nodes.estimate.values.enough",
+    1,
+    "community.schema"
+  ]
+]

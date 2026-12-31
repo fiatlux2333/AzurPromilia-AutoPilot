@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "capabilities": ["nav.read", "task.patrol"],
+  "actions": {
+    "nearStart": {
+      "label": "在起点附近时请求巡航",
+      "sources": ["manual"], "parameters": {}, "outputs": {}, "entry": "check",
+      "nodes": {
+        "check": {
+          "op": "nav.locate", "mapId": "sprout-valley", "mapVersion": "1",
+          "target": { "x": 961.49213404, "y": 557.65174876, "radiusM": 25 },
+          "timeoutMs": 5000, "onMatch": "offer", "onMismatch": "skip", "onTimeout": "unknown"
+        },
+        "offer": { "op": "task.patrol", "mapId": "sprout-valley", "routeId": "builtin-23c77363242e" },
+        "skip": { "op": "finish", "status": "success", "values": {} },
+        "unknown": { "op": "finish", "status": "partial", "values": {} }
+      }
+    },
+    "request": {
+      "label": "直接核对这条巡航线路",
+      "sources": ["manual"], "parameters": {}, "outputs": {}, "entry": "offer",
+      "nodes": {
+        "offer": { "op": "task.patrol", "mapId": "sprout-valley", "routeId": "builtin-23c77363242e" }
+      }
+    }
+  }
+}

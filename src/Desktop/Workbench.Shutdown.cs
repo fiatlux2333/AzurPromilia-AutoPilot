@@ -29,6 +29,7 @@ internal sealed partial class Workbench
         {
             _intent++;
             _codexStop?.Cancel();
+            _communityStop?.Cancel();
             _ = _cloudStarting?.CancelAsync();
             Step("engine.stop", _engine.Stop);
             return Task.WhenAll(
@@ -69,6 +70,10 @@ internal sealed partial class Workbench
         await Drain("engine", () => _engine.DisposeAsync().AsTask()).ConfigureAwait(false);
         // A failure in StopLocked can precede the engine's own worker wait.
         if (!_engine.WhenStopped().IsCompleted) await Drain("engine.worker", () => _engine.WhenStopped()).ConfigureAwait(false);
+        // A finished battle can still have its discovery queued on the journal writer.
+        await Drain("notify.journal", () => _journal.FlushAsync(CancellationToken.None)).ConfigureAwait(false);
+        await Task.WhenAll(Drain("notify", FinishNotifications),
+            Drain("notify.farm", () => _notifications.StopAsync(NotifyGrace))).ConfigureAwait(false);
         Step("exports.complete", StopQuickCaptureWriter);
         _chestViews.Writer.TryComplete();
         await Drain("chestViews", () => _chestViewWriter).ConfigureAwait(false);

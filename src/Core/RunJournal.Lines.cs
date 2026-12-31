@@ -31,7 +31,7 @@ public sealed partial class RunJournal
 
     // Finds bypass the lossy telemetry queue. Keep the in-memory hold if storage fails.
     public bool FoundSpecial(string scope, string line, string kind, string note, WorldPoint? position, string image, string mapId,
-        Action<string>? saved = null)
+        Action<string, long>? saved = null)
     {
         long stamp = DateTimeOffset.Now.ToUnixTimeMilliseconds();
         string key = scope + "\u001f" + line;
@@ -53,11 +53,12 @@ public sealed partial class RunJournal
                 INSERT INTO discoveries(time,kind,x,y,map,origin,note) VALUES($0,$1,$2,$3,$4,$5,$6) RETURNING id
                 """, stamp, kind, at.X, at.Y, mapId, MarkOrigin(scope, line, id), note);
             mark.Transaction = tx;
-            AssignArchive(db, tx, (long)mark.ExecuteScalar()!);
+            long discoveryId = (long)mark.ExecuteScalar()!;
+            AssignArchive(db, tx, discoveryId);
             tx.Commit();
             lock (_held) _opening!.Remove(key);
             Interlocked.Increment(ref _revision);
-            saved?.Invoke(MarkOrigin(scope, line, id));
+            saved?.Invoke(MarkOrigin(scope, line, id), discoveryId);
             return true;
         }
         catch (SqliteException error)

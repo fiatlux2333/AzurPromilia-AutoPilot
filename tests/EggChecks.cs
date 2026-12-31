@@ -7,8 +7,37 @@ namespace Apap.Algorithms;
 
 internal static partial class Program
 {
+    private static void EggRecheckChecks()
+    {
+        EggRecheck air = default;
+        Check(air.Accept("session.waitPage", true, 1, 0) &&
+            air.Accept("session.battle", true, 1, 500) &&
+            air.Accept("session.waitPage", true, 1, 1500) &&
+            !air.Accept("session.waitPage", true, 1, 1501), "egg.hudWindowNotRenewed");
+
+        EggRecheck ground = default;
+        Check(!ground.Accept("session.waitPage", false, 1, 0), "egg.groundUnknown");
+        ground = default;
+        Check(ground.Accept("session.battle", false, 1, 0) && ground.SawBattle &&
+            ground.Accept("session.battle", false, 1, 3000) &&
+            ground.Accept("session.waitPage", false, 1, 3100) &&
+            ground.Accept("session.waitPage", false, 1, 4600) &&
+            !ground.Accept("session.waitPage", false, 1, 4601), "egg.postBattleHud");
+        EggRecheck mine = default;
+        Check(mine.Accept("session.battle", false, 1, 0) &&
+            mine.Accept("session.waitPage", false, 1, 100) &&
+            mine.Accept("session.battle", false, 1, 1600, worldVisible: true) &&
+            !mine.Accept("session.battle", false, 1, 1601, worldVisible: true), "egg.mineWorldDeadline");
+        EggRecheck battle = default;
+        Check(battle.Accept("session.battle", true, 1, 0) &&
+            !battle.Accept("session.waitBlack", true, 1, 1) &&
+            !battle.Accept(null, true, 1, 1) &&
+            !battle.Accept("session.battle", true, 2, 1), "egg.hardInterrupt");
+    }
+
     private static void EggChecks()
     {
+        EggRecheckChecks();
         var nestMap = new AtlasInfo(Width: 100);
         Nest[] nests = [new("a", "", new(10, 5), 1), new("b", "", new(18, 5), 1)];
         Check(EggTargets.Match(nests, nestMap, new(11, 5))?.Id == "a", "egg.receiptNearest");

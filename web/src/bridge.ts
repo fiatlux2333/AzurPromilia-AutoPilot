@@ -1,7 +1,7 @@
 import { extendTrack } from './map/track'
 import { recordEnd } from './workflowMemory'
 import { useSyncExternalStore } from 'react'
-import type { Commands, Snapshot, TrackPoint } from './model'
+import { acceptsSnapshot, type Commands, type Snapshot, type TrackPoint } from './model'
 
 type Transport = {
   postMessage: (data: unknown) => void
@@ -33,7 +33,7 @@ function subscribe(listener: () => void) {
 
 // 页面切换只改变订阅者。画面缩略图在后端省略时沿用本轮上一次推送。
 export function receive(snapshot: Snapshot) {
-  if (!snapshot || (last && snapshot.runId > 0 && snapshot.runId < last.runId)) return
+  if (!snapshot || !acceptsSnapshot(last, snapshot)) return
   if (snapshot.runId > 0 && snapshot.measuredCount) {
     const prior = last?.runId === snapshot.runId ? last : undefined
     if (prior && snapshot.measuredCount < prior.measuredCount) return
@@ -116,6 +116,27 @@ export function useActive() {
 export function useTaskActive() {
   return useSyncExternalStore(subscribe, () => active() && last?.plugin !== 'explore')
 }
+// Commands from another program. The host waits until a handler is registered.
+export type ExternalCommand = { action: 'list' } | { action: 'run'; name: string }
+type ExternalHandler = (command: ExternalCommand) => object | Promise<object>
+let external: ExternalHandler | undefined
+export function handleExternal(handler: ExternalHandler) {
+  external = handler
+  bridge?.postMessage({ externalReady: true })
+  return () => {
+    if (external !== handler) return
+    external = undefined
+    bridge?.postMessage({ externalReady: false })
+  }
+}
+async function answer(id: string, command: ExternalCommand) {
+  let reply: object
+  try {
+    if (!external) throw new Error('cli.page')
+    reply = await external(command)
+  } catch (error) { reply = { error: error instanceof Error ? error.message : 'app.error' } }
+  bridge?.postMessage({ ...reply, external: id })
+}
 function handleMessage({ data }: MessageEvent) {
   if (!data || typeof data !== 'object') return
   if (data.event === 'hub') {
@@ -126,6 +147,8 @@ function handleMessage({ data }: MessageEvent) {
     receive(data.data)
     if (data.coverageTick && data.data.coverage && last?.coverage === data.data.coverage)
       bridge?.postMessage({ coverageAck: data.coverageTick })
+  } else if (data.event === 'external') {
+    void answer(data.id, data.value)
   } else pending.get(data.id)?.(data)
 }
 bridge?.addEventListener('message', handleMessage)
@@ -137,11 +160,12 @@ window.addEventListener('pagehide', event => {
   for (const [id, finish] of pending) finish({ id, ok: false, error: 'error.cancelled', data: null })
   listeners.clear()
   last = undefined
+  if (external) bridge?.postMessage({ externalReady: false })
 })
 
 // 原生文件选择、控制及写入命令等待宿主回执，避免界面超时后操作仍被执行。
 const timedReads = new Set<keyof Commands>([
-  'patrolEstimates', 'sessionCheck', 'planFlight', 'flightLayers', 'planSpawns', 'wikiRestorePreview', 'visitedSites',
+  'notifySettings', 'patrolEstimates', 'sessionCheck', 'planFlight', 'flightLayers', 'planSpawns', 'wikiRestorePreview', 'visitedSites',
   'cloudStatus', 'explorationArchive', 'observedSites',
   'init', 'shareRoute', 'convertRoutes', 'relief', 'kiboCatalog', 'kiboDetail', 'cursorCatalog', 'readiness', 'windows', 'route', 'suggestCircuit', 'preview', 'ping', 'patrolResults', 'lastPatrol', 'batches', 'batchPlan', 'lineEvents', 'history', 'discoveries', 'track', 'playlist', 'cycles',
 ])
@@ -156,7 +180,11 @@ export function request<K extends keyof Commands>(
   const body = args[0] ?? {}
   const readOnly = timedReads.has(command) || (command === 'workshop' && 'refresh' in body && body.refresh === false)
   return new Promise((resolve, reject) => {
-    const timeout = readOnly ? setTimeout(() => {
+    // 急停只发一次。回执超时后忽略迟到的回包，由只读查询返回实际状态。
+    const timeout = command === 'stop' ? setTimeout(() => {
+      if (!pending.delete(id)) return
+      request('ping').then(snapshot => resolve(snapshot as Commands[K][1]), reject)
+    }, 5_000) : readOnly ? setTimeout(() => {
       pending.delete(id)
       reject(new Error('shell.timeout'))
     }, 180_000) : undefined

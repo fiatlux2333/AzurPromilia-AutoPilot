@@ -1,0 +1,15 @@
+{
+  "id": "example.home-drafts",
+  "version": "1.0.0",
+  "title": "家园四槽草稿",
+  "description": "试排多栋建筑的生产计划，可复制成独立草稿。只保存草稿。",
+  "author": "APAP Example",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "locale": "zh-CN",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "files": {
+    "plugin.json": "87baae2ed4a4d9ab4a0e1ecae17936e987c683d4ae60d6e9567492f1ea1b355b"
+  }
+}

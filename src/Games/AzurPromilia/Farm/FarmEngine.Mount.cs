@@ -106,7 +106,7 @@ public sealed partial class FarmEngine
         for (int i = 0; i < 2; i++) _script.Add(Tap("jump", TakeoffTiming.TapMs), TakeoffTiming.IntervalMs);
         _script.Add(Tap("jump", TakeoffTiming.HoldMs), TakeoffTiming.HoldMs);
         _script.Tick(now, run);
-        _mountAt = now + 2 * TakeoffTiming.IntervalMs + TakeoffTiming.HoldMs;
+        _mountAt = now + TakeoffTiming.TotalMs;
         _mountPhase = MountPhase.Verify;
     }
 

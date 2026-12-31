@@ -34,10 +34,10 @@ export default function SpecialAlertSettings() {
     run(async () => setSound(await request('setAlertSound', patch)))
   const disabled = busy || !sound
   const name = sound?.name ?? t('alert.default')
-  return <section className="panel panel-section stack special-alert">
+  return <div className="stack special-alert">
     <Switch label={t('alert.title')} help={t('alert.help')} checked={!!sound?.enabled}
       disabled={disabled} onChange={enabled => save({ enabled })} />
-    <div className="alert-controls">
+    {sound?.enabled && <><div className="alert-controls">
       <label className="alert-count">{t('alert.count')}
         <select value={sound?.count ?? 3} disabled={disabled} onChange={e => save({ count: Number(e.target.value) })}>
           {Array.from({ length: 10 }, (_, index) => index + 1).map(count =>
@@ -56,6 +56,6 @@ export default function SpecialAlertSettings() {
         <RotateCcw size={14} />{t('alert.reset')}
       </button>}
     </div>
-    <small>{t('alert.formats')}</small>
-  </section>
+    <small>{t('alert.formats')}</small></>}
+  </div>
 }

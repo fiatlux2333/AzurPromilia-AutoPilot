@@ -49,7 +49,7 @@ public sealed partial class CloudDevice
     }
 
     // The engine calls this only between observations, with no retained frame.
-    public async Task<bool> RecoverInputAsync(long owner, CancellationToken cancel)
+    public async Task<bool> RecoverInputAsync(long owner, CancellationToken cancel, bool allowReconnect = false)
     {
         var fault = _recovery;
         if (fault == null) return false;
@@ -65,7 +65,7 @@ public sealed partial class CloudDevice
             if (_recovery != fault || Volatile.Read(ref _owner) != owner) return false;
             long binding = Volatile.Read(ref _captureId);
             string status = "frame";
-            if (!Connected) return false; // Let normal disconnect handling take over.
+            if (!Connected || allowReconnect && StreamInterrupted) return false; // Let normal disconnect handling take over.
             if (browser != null && Ready && Interlocked.Read(ref _lastFrameAt) > fault.After)
             {
                 if (!_held.IsEmpty)

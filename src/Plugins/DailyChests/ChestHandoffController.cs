@@ -28,7 +28,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
     private double _z, _returnZ, _sweepBestScore, _dashBestDist, _dashSegmentStartDist, _walkBestDist, _lastChestCenterX = 0.5;
     private ChestDetectionBox? _sweepBestBox;
     private double[] _angles = [];
-    private int _angle, _angleTurns, _nudge, _jump, _attempts, _dismountTries, _walkHops, _walkStalls, _walkTurns, _walkVisualTurns, _walkVisualSteps, _walkVisualAimTurns, _walkVisualPreAimTurns, _walkVisualBlindSteps, _blindAngle, _dashLimitMs, _dashSegmentsDone, _dashSegmentLimit;
+    private int _angle, _angleTurns, _nudge, _attempts, _dismountTries, _walkHops, _walkStalls, _walkTurns, _walkVisualTurns, _walkVisualSteps, _walkVisualAimTurns, _walkVisualPreAimTurns, _walkVisualBlindSteps, _blindAngle, _dashLimitMs, _dashSegmentsDone, _dashSegmentLimit;
     private string _waitReason = "";
     private bool _dashing, _dashDone, _dashAwaitingSettleLog, _landed, _dismountSent, _dismountEscaped, _interacting, _everPressedInteract, _airInteractFallbackUsed, _settling, _walkMovedSinceEval, _walkOriented, _walkVisualDone, _walkVisualPreAimed, _walkVisualLocked, _walkBackoffRescanUsed, _sweepCheckedCurrentView, _touchdownCalibrated;
     private WorldPoint _position;
@@ -65,7 +65,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         _lastChestCenterX = 0.5;
         _dashBestDist = _dashSegmentStartDist = _walkBestDist = double.PositiveInfinity;
         _sweepBestBox = null;
-        _angle = _angleTurns = _nudge = _jump = _attempts = _dismountTries = _walkHops = _walkStalls = _walkTurns = _walkVisualTurns = _walkVisualSteps = _walkVisualAimTurns = _walkVisualPreAimTurns = _walkVisualBlindSteps = _dashLimitMs = _dashSegmentsDone = _dashSegmentLimit = 0;
+        _angle = _angleTurns = _nudge = _attempts = _dismountTries = _walkHops = _walkStalls = _walkTurns = _walkVisualTurns = _walkVisualSteps = _walkVisualAimTurns = _walkVisualPreAimTurns = _walkVisualBlindSteps = _dashLimitMs = _dashSegmentsDone = _dashSegmentLimit = 0;
         _blindAngle = -1;
         _waitReason = "";
         _dashing = _dashDone = _dashAwaitingSettleLog = _landed = _dismountSent = _dismountEscaped = _interacting = _everPressedInteract = _airInteractFallbackUsed = _settling = _walkMovedSinceEval = _walkOriented = _walkVisualDone = _walkVisualPreAimed = _walkVisualLocked = _walkBackoffRescanUsed = _sweepCheckedCurrentView = _touchdownCalibrated = false;
@@ -171,7 +171,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             _stage = HandoffStage.SweepVisual;
         }
         if (_stage == HandoffStage.RecoverFlight)
-            return Recover(frame, scene, run, cancel);
+            return await RecoverAsync(frame, scene, run, cancel).ConfigureAwait(false);
 
         // Single-frame F-prompt fast path on arrival: interact immediately before spinning through sweep turns.
         if (_stage == HandoffStage.SweepVisual && _window.Frames == 0 && _vision is ChestPerceptionEngine fastEngine)

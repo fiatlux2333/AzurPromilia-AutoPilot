@@ -18,6 +18,7 @@ internal static partial class Program
             OverlayRegion.ReceiptBlank(new(7, 13, 2021, 1137)) == new Pixel(1017, 956),
             "receipt clicks follow the active game area with bars, ultrawide and odd window sizes");
         Check(OverlayRegion.UidBounds(new(0, 0, 1920, 1080)) == new PixelRect(104, 1042, 232, 38) &&
+            OverlayRegion.UidBounds(new(0, 0, 960, 540)) == new PixelRect(52, 521, 116, 19) &&
             OverlayRegion.UidBounds(new(-1280, 36, 1280, 720)) is { X: -1211, Right: -1056, Bottom: 756 } &&
             OverlayRegion.UidBounds(new(0, 0, 2560, 1080)) is { X: 104, Right: 448, Bottom: 1080 },
             "UID masking follows the content origin and covers both HUD scaling conventions");

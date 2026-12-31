@@ -5,6 +5,7 @@ namespace Apap.Windows;
 internal static class RuntimeDirectory
 {
     internal const string Name = "runtime";
+    internal const string HostName = "apap_child_session_host.exe";
 
     // The previous release's updater moves files but leaves the old locale folders behind.
     internal static void CleanLegacyLocales()
@@ -26,12 +27,20 @@ internal static class RuntimeDirectory
         }
     }
 
-    internal static string Locate(string directory, string file)
+    internal static string LocateHost(string directory)
     {
-        var flat = Path.Combine(directory, file);
-        return File.Exists(flat) ? flat : Path.Combine(directory, Name, file);
+        var runtime = Path.Combine(directory, Name);
+        var host = Path.Combine(runtime, HostName);
+        // Local-only releases also ship runtime/coreclr.dll. Ignore stale root hosts.
+        return Present(host) || Present(Path.Combine(runtime, "coreclr.dll"))
+            ? host : Path.Combine(directory, HostName);
     }
 
-    internal static bool Contains(string file) =>
-        File.Exists(Path.Combine(AppContext.BaseDirectory, file)) || File.Exists(Path.Combine(AppContext.BaseDirectory, Name, file));
+    // File.Exists also returns false on access errors, which must not select a different host.
+    static bool Present(string path)
+    {
+        try { File.GetAttributes(path); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
 }

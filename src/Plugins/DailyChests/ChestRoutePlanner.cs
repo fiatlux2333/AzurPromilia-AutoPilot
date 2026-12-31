@@ -239,7 +239,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             ov?.DescendAtLastTransit ?? false,
             ov?.ExitClearMapXY is [var ex, var ey] ? ChestCoordinateTransform.MapUnitsToWorld(atlas, ex, ey) : null,
             ov?.TransitLiftMeters ?? 0,
-            ov?.CapCruiseToViewpoint ?? false);
+            ov?.CapCruiseToViewpoint ?? false,
+            ov?.AllowWalkDismount);
     }
 
     private Dictionary<string, (ResolvedTeleport Teleport, double TimeSeconds)> ComputeBestTeleportCosts(
@@ -748,7 +749,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                         ForceApproach: chest.ForceApproach,
                         ExitPolicy: chest.ExitPolicy,
                         IsReviewFlagged: chest.IsReviewFlagged,
-                        ReviewReason: chest.ReviewReason);
+                        ReviewReason: chest.ReviewReason,
+                        AllowWalkDismount: chest.AllowWalkDismount);
                 }
             }
         }

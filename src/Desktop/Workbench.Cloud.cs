@@ -9,10 +9,6 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench
 {
     private const int CloudStatusProbeMs = 900;
-    // 初始观察窗：实机进入 Play 后数秒内标题页才稳定，原 5s 会误判无 title。
-    private const int CloudEnterObserveMs = 30000;
-    // 识别标题并点击后等 ap.world 的预算：实机冷启动加载约 29s，原 25s 会先抛 cloud.phase.unknown。
-    private const int CloudEnterBudgetMs = 60000;
     private const int CloudEnterPollMs = 400;
     private const int CloudEnterClickGapMs = 3000;
     private const int CloudEnterMaxClicks = 3;
@@ -38,6 +34,7 @@ internal sealed partial class Workbench
             Confidence = delay?.Confidence, Eligible = delay?.Eligible, Participated = delay?.Participated,
             Checks = delay?.Checks, Adjustments = delay?.Adjustments, MotionPercent = delay?.MotionPercent };
     }
+    private long _cloudClickLease;
     private int _cloudStatusProbing;
     private CancellationTokenSource? _cloudStarting;
     private string? _cloudCommand;
@@ -132,13 +129,17 @@ internal sealed partial class Workbench
         {
             await host.AttachAsync(() =>
             {
-                _cloudWeb = host;
-                lock (_control) return _cloudView;
+                lock (_control)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    _cloudWeb = host;
+                    return _cloudView;
+                }
             }, cancel).ConfigureAwait(false);
         }
         catch
         {
-            _cloudWeb = null;
+            if (ReferenceEquals(_cloudWeb, host)) _cloudWeb = null;
             await host.DisposeAsync().ConfigureAwait(false);
             throw;
         }
@@ -207,14 +208,25 @@ internal sealed partial class Workbench
 
     internal async Task<object> CloudDisconnectAsync()
     {
-        if (_cloud is null) return CloudStatus();
-        await _cloud.DisconnectAsync().ConfigureAwait(false);
+        if (_cloud is not { } cloud) return CloudStatus();
+        await cloud.DisconnectAsync().ConfigureAwait(false);
         _cloudWeb = null;
-        lock (_control) _cloudView = _cloudView with { Interactive = false };
+        lock (_control)
+        {
+            _cloudView = _cloudView with { Interactive = false };
+            cloud.Interactive = false;
+        }
         return CloudStatus();
     }
 
-    internal byte[]? CloudPreview => _cloud?.PreviewJpeg;
+    internal bool MaskCloudPreview => UidMask.Enabled;
+    internal byte[]? CloudPreview => MaskCloudPreview ? null : _cloud?.PreviewJpeg;
+
+    internal (byte[] Bytes, string ContentType)? MaskedCloudPreview()
+    {
+        var bytes = _cloud?.MaskedPreview(static frame => Diagnostics.Thumbnail(frame, 960, maskUid: true));
+        return bytes == null ? null : (bytes, "image/jpeg");
+    }
 
     internal Task CloudViewAsync(int x, int y, int width, int height, bool interactive, bool muted, bool preview)
     {
@@ -226,7 +238,11 @@ internal sealed partial class Workbench
             if (interactive != _cloudView.Interactive)
             {
                 if (interactive) InvalidateControl();
-                _cloud?.EmergencyRelease();
+                if (_cloud is { } cloud)
+                {
+                    cloud.Interactive = interactive;
+                    cloud.EmergencyRelease();
+                }
             }
             _cloudView = placement = mirror
                 ? new CloudViewPlacement(0, 0, 0, 0, false, muted)
@@ -245,7 +261,13 @@ internal sealed partial class Workbench
         CloudWebHost? relock;
         lock (_control)
         {
-            if (_closed || intent != _intent) throw new DataError("error.cancelled");
+            bool codex = command is "codexScanStart" or "codexFarmStart";
+            if (_closed || intent != _intent || codex && _pendingCodex != (command, intent))
+                throw new DataError("error.cancelled");
+            // Preparation may reclaim the interactive surface and reconnect the stream.
+            // Check ownership before either side effect; start still rechecks under this lock.
+            if (_cloudStarting != null || (codex ? !SessionIdle : Automating))
+                throw new DataError("settings.running");
             if (revisit && _cloudView.Interactive) throw new DataError("error.cancelled");
             relock = _cloudView.Interactive ? _cloudWeb : null;
             _cloudStarting = start;
@@ -259,18 +281,30 @@ internal sealed partial class Workbench
                 start.Token.ThrowIfCancellationRequested();
                 return;
             }
-            if (relock is not null)
-                await relock.AttachAsync(() =>
+            if (revisit)
+            {
+                start.CancelAfter(3000);
+                await EnsureCloudReadyAsync(cloud, start.Token, revisit: true).ConfigureAwait(false);
+            }
+            else
+            {
+                await StartWithRetryAsync(async (attempt, token) =>
                 {
-                    lock (_control)
-                    {
-                        start.Token.ThrowIfCancellationRequested();
-                        if (_cloudView.Interactive) cloud.EmergencyRelease();
-                        return _cloudView = _cloudView with { Interactive = false };
-                    }
+                    if (relock is not null)
+                        await relock.AttachAsync(() =>
+                        {
+                            lock (_control)
+                            {
+                                token.ThrowIfCancellationRequested();
+                                if (_cloudView.Interactive) cloud.EmergencyRelease();
+                                cloud.Interactive = false;
+                                return _cloudView = _cloudView with { Interactive = false };
+                            }
+                        }, token).ConfigureAwait(false);
+                    if (attempt != 0) await cloud.ReconnectAsync(token).ConfigureAwait(false);
+                    await EnsureCloudReadyAsync(cloud, token).ConfigureAwait(false);
                 }, start.Token).ConfigureAwait(false);
-            if (revisit) start.CancelAfter(3000);
-            await EnsureCloudReadyAsync(cloud, start.Token, revisit).ConfigureAwait(false);
+            }
             start.Token.ThrowIfCancellationRequested();
         }
         catch (DataError error)
@@ -302,57 +336,64 @@ internal sealed partial class Workbench
         _ => "cloud.wait.video",
     };
 
-    private async Task EnsureCloudReadyAsync(CloudDevice cloud, CancellationToken cancel, bool revisit)
+    // 仅由运行中的引擎在停止派发并释放输入后调用。超时和重试归引擎。
+    private async Task RestartCloudGameAsync(CancellationToken cancel)
+    {
+        using var restart = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        CloudDevice cloud;
+        lock (_control)
+        {
+            cancel.ThrowIfCancellationRequested();
+            cloud = _cloud ?? throw new DataError("cloud.notEnabled");
+            if (_closed || _interactive || _cloudView.Interactive || _cloudStarting != null || CodexActive ||
+                !_settings.RestartFrozenGame || _engine.View(false, false).State != RunState.Running)
+                throw new DataError("error.cancelled");
+            _cloudStarting = restart;
+            _cloudCommand = "cloudRestart";
+        }
+        try
+        {
+            await cloud.ReconnectAsync(restart.Token).ConfigureAwait(false);
+            await EnsureCloudReadyAsync(cloud, restart.Token, restarting: true).ConfigureAwait(false);
+            restart.Token.ThrowIfCancellationRequested();
+        }
+        finally
+        {
+            lock (_control)
+            {
+                _cloudStarting = null;
+                _cloudCommand = null;
+            }
+        }
+    }
+
+    private async Task EnsureCloudReadyAsync(CloudDevice cloud, CancellationToken cancel, bool revisit = false, bool restarting = false)
     {
         _log.Add("cloud.phaseProbe", $"prepare connected={cloud.Connected} phase={cloud.Phase} ready={cloud.Ready}");
-        long queueDeadline = Environment.TickCount64 + (long)(CloudBrowser.StartTimeout + CloudBrowser.StreamTimeout).TotalMilliseconds;
         // 回访只观察现有串流，不打开浏览器、进入大厅或选择账号。
-        while (!revisit && !cloud.Ready)
+        if (!revisit)
         {
             cancel.ThrowIfCancellationRequested();
             var phase = await cloud.ConnectAsync(cancel).ConfigureAwait(false);
-            if (phase == CloudPhase.Play) break;
-            if (phase == CloudPhase.Queue && Environment.TickCount64 < queueDeadline)
-            {
-                await Task.Delay(1500, cancel).ConfigureAwait(false);
-                continue;
-            }
-            throw new DataError(phase is CloudPhase.Loading or CloudPhase.Unknown ? CloudWaitKey(cloud) : CloudBrowser.Key(phase));
+            if (phase != CloudPhase.Play)
+                throw new DataError(phase is CloudPhase.Loading or CloudPhase.Unknown ? CloudWaitKey(cloud) : CloudBrowser.Key(phase));
         }
 
         // A login or queue can outlast the fast sampling window. Wake only once playback is available.
         cancel.ThrowIfCancellationRequested();
         cloud.PrepareForTask();
-        long frameDeadline = Environment.TickCount64 + 12000;
-        while (true)
-        {
-            cancel.ThrowIfCancellationRequested();
-            if (!cloud.Connected) throw new DataError("cloud.notConnected");
-            if (cloud.Phase is CloudPhase.Login or CloudPhase.Error or CloudPhase.Ended or CloudPhase.Outside)
-                throw new DataError(CloudBrowser.Key(cloud.Phase));
-            using var frame = cloud.Acquire();
-            if (cloud.Ready && frame is { CaptureId: not 0 } && Environment.TickCount64 - frame.CapturedMs <= 500)
-            {
-                _log.Add("cloud.phaseProbe", $"first current frame id={frame.CaptureId} ageMs={Environment.TickCount64 - frame.CapturedMs}");
-                break;
-            }
-            if (Environment.TickCount64 >= frameDeadline)
-                throw new DataError(cloud.Phase == CloudPhase.Loading ? CloudWaitKey(cloud) : "cloud.frameTimeout");
-            await Task.Delay(150, cancel).ConfigureAwait(false);
-        }
-        await EnterWorldAsync(cloud, cancel, revisit).ConfigureAwait(false);
+        await EnterWorldAsync(cloud, cancel, revisit, restarting).ConfigureAwait(false);
     }
 
     // 云连接就绪后若停在标题页，用云设备受控点击 startJourney 并等待 ap.world。状态轮询不调用这里。
-    private async Task EnterWorldAsync(CloudDevice cloud, CancellationToken cancel, bool revisit)
+    private async Task EnterWorldAsync(CloudDevice cloud, CancellationToken cancel, bool revisit, bool restarting)
     {
-        if (!cloud.Connected || cloud.Phase != CloudPhase.Play) throw new DataError("cloud.notConnected");
-        if (Automating) return;
+        if (!restarting && Automating) throw new DataError("settings.running");
         var assets = _library.Assets();
         var settings = _settings;
         using var vision = new GameVision(assets.VisualRoot, settings.GameLocale, GameDevice.ReadTextAsync,
             assets.ModelRoot, assets.Pages, settings.OcrEngine);
-        long deadline = Environment.TickCount64 + CloudEnterObserveMs;
+        long nextProbe = Environment.TickCount64 + 1500;
         long lastClick = 0;
         int clicks = 0;
         bool titleSeen = false;
@@ -360,15 +401,25 @@ internal sealed partial class Workbench
         while (true)
         {
             cancel.ThrowIfCancellationRequested();
-            if (!cloud.Connected || cloud.Phase != CloudPhase.Play) throw new DataError("cloud.notConnected");
-            if (Environment.TickCount64 >= deadline) break;
+            if (!cloud.Connected) throw new DataError("cloud.notConnected");
+            if (!revisit && Environment.TickCount64 >= nextProbe)
+            {
+                await cloud.RefreshPhaseAsync(cancel).ConfigureAwait(false);
+                nextProbe = Environment.TickCount64 + 1500;
+            }
+            if (cloud.Phase is CloudPhase.Login or CloudPhase.Error or CloudPhase.Ended or CloudPhase.Outside)
+                throw new DataError(CloudBrowser.Key(cloud.Phase));
+            if (!revisit && cloud.Phase == CloudPhase.Loading && cloud.SurfaceIssue is ("occluded" or "paused"))
+                throw new DataError(CloudWaitKey(cloud));
             using var frame = cloud.Acquire();
             if (frame is not { CaptureId: not 0 } current || Environment.TickCount64 - current.CapturedMs > 500)
             {
                 await Task.Delay(CloudEnterPollMs, cancel).ConfigureAwait(false);
                 continue;
             }
-            var scene = await vision.ObserveAsync(current, null, null, cancel).ConfigureAwait(false);
+            if (previousPage is null)
+                _log.Add("cloud.phaseProbe", $"first current frame id={current.CaptureId} ageMs={Environment.TickCount64 - current.CapturedMs}");
+            var scene = await vision.ObserveAsync(current, null, revisit ? null : "ap.title", cancel).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             if (!cloud.Ready || current.CaptureId != cloud.Status.CaptureId)
             {
@@ -381,52 +432,67 @@ internal sealed partial class Workbench
                 previousPage = scene.Page;
                 _log.Add("cloud.phaseProbe", $"scene={scene.Page}");
             }
-            if (scene.Page == "ap.world")
+            bool title = scene.Page == "ap.title" || scene.Hits.ContainsKey("startJourney");
+            if (revisit)
             {
-                if (titleSeen || clicks > 0) _log.Add("cloud.phaseProbe", "world reached");
+                if (title) break;
+                if (scene.Page is not ("ap.loading" or "ap.unknown")) return;
+            }
+            else if (scene.Overlay != null || scene.Hits.ContainsKey("danger") ||
+                     scene.Hits.ContainsKey("transportCost") || scene.Hits.ContainsKey("purchaseOffer"))
+                throw new DataError("game.blocked");
+            else if (scene is { Page: "ap.world", MiniMap: not null })
+            {
+                if (titleSeen || restarting) _log.Add("cloud.phaseProbe", "world reached");
                 return;
             }
-            if (scene.Page == "ap.title" || scene.Hits.ContainsKey("startJourney"))
+            else if (title)
             {
-                if (revisit) break;
-                if (!titleSeen)
-                {
-                    titleSeen = true;
-                    deadline = now + CloudEnterBudgetMs;
-                    _log.Add("cloud.phaseProbe", "title detected");
-                }
-                if (clicks >= CloudEnterMaxClicks && now - lastClick >= CloudEnterClickGapMs) break;
-                if (scene.Hits.TryGetValue("startJourney", out var start) && clicks < CloudEnterMaxClicks &&
+                if (!titleSeen) _log.Add("cloud.phaseProbe", "title detected");
+                titleSeen = true;
+                if (scene.Page == "ap.title" &&
+                    scene.Hits.TryGetValue("startJourney", out var start) && clicks < CloudEnterMaxClicks &&
                     (clicks == 0 || now - lastClick >= CloudEnterClickGapMs))
                 {
-                    if (Automating) return;
-                    var point = start.Center;
-                    clicks++;
-                    lastClick = now;
-                    _log.Add("cloud.phaseProbe", $"enter=title try={clicks} click={point.X},{point.Y}");
-                    await CloudClickAsync(cloud, point, current.CaptureId, cancel).ConfigureAwait(false);
+                    var phase = await cloud.ProbeAsync(cancel).ConfigureAwait(false);
+                    if (phase is CloudPhase.Login or CloudPhase.Ended or CloudPhase.Error or CloudPhase.Outside)
+                        throw new DataError(CloudBrowser.Key(phase));
+                    if (phase == CloudPhase.Play)
+                    {
+                        var point = start.Center;
+                        clicks++;
+                        lastClick = now;
+                        _log.Add("cloud.phaseProbe", $"enter=title try={clicks} click={point.X},{point.Y}");
+                        await CloudClickAsync(cloud, point, current.CaptureId, restarting, cancel).ConfigureAwait(false);
+                    }
                 }
             }
-            else if (scene.Page != "ap.loading" && scene.Page != "ap.unknown")
+            else if (!restarting && !titleSeen && scene.Page is not ("ap.loading" or "ap.unknown" or "ap.world"))
             {
+                // 已在线且处于已识别的游戏菜单，保留原任务导航接手的行为。
                 return;
             }
-            if (Environment.TickCount64 >= deadline) break;
             await Task.Delay(CloudEnterPollMs, cancel).ConfigureAwait(false);
         }
         _log.Add("cloud.phaseProbe", $"entry unresolved page={previousPage} clicks={clicks}");
         throw new DataError("cloud.phase.unknown");
     }
 
-    private static async Task CloudClickAsync(CloudDevice cloud, Pixel point, long captureId, CancellationToken cancel)
+    private async Task CloudClickAsync(CloudDevice cloud, Pixel point, long captureId, bool restarting, CancellationToken cancel)
     {
-        cancel.ThrowIfCancellationRequested();
-        long runId = Math.Max(1, Environment.TickCount64);
-        cloud.Claim(runId);
+        // 引擎和图鉴使用正数租约。取消和 finally 都只能撤销本次临时点击。
+        long runId = Interlocked.Decrement(ref _cloudClickLease);
+        using var revoke = cancel.Register(() => cloud.Revoke(runId));
         try
         {
-            cancel.ThrowIfCancellationRequested();
-            cloud.Send(runId, new InputAction(InputKind.Click, From: point, DurationMs: CloudEnterClickMs, CaptureId: captureId));
+            lock (_control)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (_closed || _cloudStarting is not { IsCancellationRequested: false } || _cloudView.Interactive || cloud != _cloud ||
+                    (restarting ? _engine.View(false, false).State != RunState.Running : Automating))
+                    throw new DataError("error.cancelled");
+                cloud.SendEntryClick(runId, point, captureId, CloudEnterClickMs, cancel);
+            }
             // 轮询确认按下并抬起；未看到按压时至少等 CloudEnterClickMinMs，给慢 CDP 留出派发时间。
             long started = Environment.TickCount64;
             bool sawPress = false;

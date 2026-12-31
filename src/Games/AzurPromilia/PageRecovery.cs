@@ -9,7 +9,33 @@ internal sealed class PageRecovery
 
     private long? _bossUntil;
 
-    public void Reset() => (_firstSequence, _until, _bossUntil) = (null, 0, null);
+    public string? Block { get; private set; }
+    public long BlockedAt { get; private set; }
+    public long LastBlackAt { get; set; }
+    public int EscapeStep { get; set; }
+
+    public void Reset()
+    {
+        (_firstSequence, _until, _bossUntil) = (null, 0, null);
+        ClearBlock();
+    }
+
+    public void ClearBlock() => (Block, BlockedAt, LastBlackAt, EscapeStep) = (null, 0, 0, 0);
+
+    // Input recovery is not a new page. Pause the clocks without replenishing any action budget.
+    public void ExcludeInputWait(long elapsed)
+    {
+        if (Block == null || elapsed <= 0) return;
+        BlockedAt += elapsed;
+        if (LastBlackAt != 0) LastBlackAt += elapsed;
+    }
+
+    public bool BeginBlock(string top, long now)
+    {
+        if (Block == top) return false;
+        (Block, BlockedAt, LastBlackAt, EscapeStep) = (top, now, 0, 0);
+        return true;
+    }
 
     // Interrupt clears the pose. Keep the original deadline across black and unknown frames.
     public bool WaitForBoss(long now, bool approaching, bool hidden, double? distance)
@@ -30,7 +56,7 @@ internal sealed class PageRecovery
         if (_firstSequence == null) return false;
         // A static window may not produce a second frame.
         if (now < _until && sequence == _firstSequence) return true;
-        Reset();
+        _firstSequence = null;
         return false;
     }
 

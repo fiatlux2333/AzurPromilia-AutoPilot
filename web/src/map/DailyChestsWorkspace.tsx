@@ -18,7 +18,7 @@ import './canvas.css'
 import './workspace.css'
 import './patrol.css'
 import './dailyChests.css'
-import { chestRecords, isUnopened } from './chestRecords'
+import { chestMarkerState, chestRecords } from './chestRecords'
 import { useChestViews } from './ChestViews'
 
 const keyOf = (s: DailyChestSegment) => JSON.stringify([s.mapId, s.id])
@@ -31,9 +31,8 @@ const chestSvg = '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="t
   '</svg>'
 
 function chestIcon(chest: DailyChestMarker, highlight: boolean, photos: boolean) {
-  const state = chest.done ? ' done' : isUnopened(chest) ? ' unopened' : ''
   return L.divIcon({
-    className: 'dc-chest' + state + (highlight ? ' focus' : '') + (photos ? ' dc-review' : ''),
+    className: 'dc-chest ' + chestMarkerState(chest) + (highlight ? ' focus' : '') + (photos ? ' dc-review' : ''),
     html: chestSvg, iconSize: [18, 18], iconAnchor: [9, 9],
   })
 }

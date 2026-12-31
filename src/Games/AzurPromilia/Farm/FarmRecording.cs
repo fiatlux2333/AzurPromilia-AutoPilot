@@ -225,12 +225,6 @@ public sealed class FarmRecording(AtlasInfo atlas, KiboSite[] departures)
             double gap = atlas.DistanceMeters(points[^1].Position, p);
             var fight = station ? new FarmStation(0, 0, Mode: "normal", Search: "rotate", Combat: "s")
                 { LockYawDeg = yaw } : null;
-            if (station && gap <= 2.8 && commands == null && points[^1] is
-                { Station: null, Travel: Travel.Air, Actions: [.., { Kind: "dismount" }] })
-            {
-                points[^1] = points[^1] with { Station = fight, Radius = 2.8 };
-                continue;
-            }
             if (!station && commands == null && (gap < 3 || j == 0 && gap < 6)) continue;
             if (!station && commands != null && gap < 2 && !air[j] && points[^1].Actions == null)
             {

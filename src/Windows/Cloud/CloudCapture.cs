@@ -45,6 +45,7 @@ public sealed partial class CloudDevice
     private readonly SemaphoreSlim _captureGate = new(1, 1);
     private Frame? _latest;
     private byte[]? _previewJpeg;
+    private byte[]? _maskedPreview;
     private volatile bool _previewVisible;
 
     // Expose only the last published capture while the read-only view is on screen.
@@ -54,13 +55,36 @@ public sealed partial class CloudDevice
         get { lock (_slot) return _previewVisible && Ready ? _previewJpeg : null; }
     }
 
+    // A viewer may ask twice for the same frame. Never encode under the capture lock.
+    public byte[]? MaskedPreview(Func<Frame, byte[]> encode)
+    {
+        Frame? frame;
+        lock (_slot)
+        {
+            if (_previewJpeg == null || !Ready) return null;
+            if (_maskedPreview != null) return _maskedPreview;
+            frame = _latest?.Retain();
+        }
+        if (frame == null) return null;
+        using (frame)
+        {
+            var image = encode(frame);
+            lock (_slot)
+            {
+                if (_previewJpeg == null || !Ready || _latest?.CaptureId != frame.CaptureId) return null;
+                if (_latest == frame) _maskedPreview = image;
+            }
+            return image;
+        }
+    }
+
     public void SetPreview(bool visible)
     {
         lock (_slot)
         {
             if (_previewVisible == visible) return;
             _previewVisible = visible;
-            _previewJpeg = null;
+            _previewJpeg = _maskedPreview = null;
         }
         if (visible) WakeCapture();
     }
@@ -134,7 +158,7 @@ public sealed partial class CloudDevice
     private void DropLatest()
     {
         Frame? previous;
-        lock (_slot) { previous = _latest; _latest = null; _previewJpeg = null; _surfaceStamp = 0; Unbind(); }
+        lock (_slot) { previous = _latest; _latest = null; _previewJpeg = _maskedPreview = null; _surfaceStamp = 0; Unbind(); }
         previous?.Dispose();
     }
 
@@ -414,6 +438,7 @@ public sealed partial class CloudDevice
             previous = _latest;
             _latest = frame;
             _previewJpeg = _previewVisible ? jpeg : null;
+            _maskedPreview = null;
         }
         previous?.Dispose();
     }

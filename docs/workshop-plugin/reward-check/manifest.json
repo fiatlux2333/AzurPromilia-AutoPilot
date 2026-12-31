@@ -1,0 +1,13 @@
+{
+  "id": "example.reward-check",
+  "version": "1.0.0",
+  "title": "领奖与耗时核对",
+  "author": "APAP Example",
+  "description": "日常奖励和邮件附件分开请求，需玩家逐次确认。查询最近 15 分钟内本插件的对应记录，区分已领取和空列表，按耗时提醒。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": { "plugin.json": "61694d4a23ac84973ff5b468228de951ca295e01efa12d5de4f34fbaa1104476" }
+}

@@ -246,7 +246,7 @@ public sealed partial class ChestHandoffController
             {
                 _touchdownRelaunchRetried = true;
                 _touchdownRelaunchWaitSince = 0;
-                int retryMs = _options.JumpHoldMs;
+                int retryMs = _options.TouchdownRetryHoldMs;
                 _touchdownAscendStartMs = now;
                 _touchdownAscendEndMs = now + retryMs;
                 var panel = EffectiveFlightSpeed(now);
@@ -299,6 +299,8 @@ public sealed partial class ChestHandoffController
     {
         if (_segment.WalkApproach != null || _segment.TouchdownResetsByWaypointIndex != null)
             return Dismount(run);
+        if (_spec.AllowWalkDismount == false)
+            return BlockWalkDismount(run, reason);
         double dist = _position.DistanceTo(Chest.ToWorld2D());
         if (dist <= _options.OverheadDropRadiusMeters)
             return Dismount(run);
@@ -419,6 +421,15 @@ public sealed partial class ChestHandoffController
     {
         if (_segment.WalkApproach != null || _segment.TouchdownResetsByWaypointIndex != null)
             return Dismount(run);
+        if (_spec.AllowWalkDismount == false)
+            return BlockWalkDismount(run, reason);
+        if (_spec.AllowWalkDismount == true)
+        {
+            double dist = _position.DistanceTo(Chest.ToWorld2D());
+            run.Log.Add("dailyChests.dismount",
+                $"{_spec.ChestId} forced_allow reason={reason} dist={dist:F1}m z={_z:F1} chestZ={Chest.Z:F1}");
+            return Dismount(run);
+        }
         var bakedRadii = _options.BakedSafeDismountRadii?.Invoke(_spec.ChestId);
         bool safe = ChestFlightMath.IsSafeToDismount(
             _position, _z, Chest.ToWorld2D(), Chest.Z, bakedRadii, _atlas, _game.NavMesh, _options);
@@ -432,5 +443,13 @@ public sealed partial class ChestHandoffController
             return Exit(run, Review("unsafe_dismount_drop", run.NowMs));
         }
         return Dismount(run);
+    }
+
+    private HandoffStepResult BlockWalkDismount(RunContext run, string reason)
+    {
+        double dist = _position.DistanceTo(Chest.ToWorld2D());
+        run.Log.Add("dailyChests.dismount",
+            $"{_spec.ChestId} disabled_walk_dismount reason={reason} dist={dist:F1}m z={_z:F1} chestZ={Chest.Z:F1}");
+        return Exit(run, Review("walk_dismount_disabled", run.NowMs));
     }
 }

@@ -1,5 +1,6 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Base;
 using Apap.Plugins.DailyChests;
 
 namespace Apap.Algorithms;
@@ -83,6 +84,14 @@ internal static partial class Program
         Check(calOpts.NudgeSettleMs >= 300, "WASD nudge settle leaves time for single-frame F prompt to appear before next step");
         Check(calOpts.TapMs == 60 && calOpts.WalkInteractTapMs == 90,
             "walking-stage interact tap uses 90ms while airborne/other taps stay at 60ms");
+        Check(TakeoffTiming.TapMs == 50 && TakeoffTiming.IntervalMs == 170 &&
+            TakeoffTiming.HoldMs == 500 && TakeoffTiming.TotalMs == 840 && calOpts.TouchdownRetryHoldMs == 650,
+            "chest relaunch shares the route timing while a single touchdown retry keeps its own hold");
+        (calOpts with { LaunchTimeoutMs = TakeoffTiming.TotalMs + 1 }).Validate();
+        bool rejectsShortLaunch = false;
+        try { (calOpts with { LaunchTimeoutMs = TakeoffTiming.TotalMs }).Validate(); }
+        catch (DataError) { rejectsShortLaunch = true; }
+        Check(rejectsShortLaunch, "launch timeout must leave time to observe the completed jump sequence");
 
         // CapCruiseToViewpoint prevents overhead sky structures (e.g. Felis City airship) from forcing sky-high climbs.
         const string airshipJson = """
@@ -253,5 +262,32 @@ internal static partial class Program
               combatPolicy.Step(combatCtx with { ElapsedSeconds = 12.7 }, fSnap with { FrameSequence = 73, CapturedMs = 62700, InteractPromptVisible = false, EnemyHpBars = [] }).Note == "combat_lost_blind_attack" &&
               combatPolicy.Step(combatCtx with { ElapsedSeconds = 13.6 }, fSnap with { FrameSequence = 74, CapturedMs = 63600, InteractPromptVisible = false, EnemyHpBars = [], Reward = blindReward }).Outcome is { Status: ChestOutcomeStatus.CollectedMimic, Reason: "reward_confirmed" },
             "reward during 3.5s blind LMB finishes mimic checkpoint immediately");
+
+        // 7) Per-chest allow_walk_dismount tri-state override parses cleanly and propagates into planned checkpoints.
+        const string walkDismountJson = """
+            {
+              "map_id":"felis",
+              "teleports":[{"name":"tp-0","map_unit_x":0,"map_unit_y":0,"elevation_meters":100}],
+              "overrides":[
+                {"chest_id":"c-forbid","allow_walk_dismount":false},
+                {"chest_id":"c-allow","allow_walk_dismount":true}
+              ],
+              "chests":[
+                {"id":"c-forbid","source_id":1,"world_x":0,"height_y":100,"world_z":0,"map_unit_x":15,"map_unit_y":0},
+                {"id":"c-allow","source_id":2,"world_x":0,"height_y":100,"world_z":0,"map_unit_x":30,"map_unit_y":0},
+                {"id":"c-default","source_id":3,"world_x":0,"height_y":100,"world_z":0,"map_unit_x":45,"map_unit_y":0}
+              ]
+            }
+            """;
+        var (wdCfg, wdOpt) = ChestCoordinateTransform.ParseMapPlanConfigJson(walkDismountJson);
+        var wdAtlas = new AtlasInfo("felis", "1", 400, 400, 1, HasImage: true);
+        var wdSeg = new ChestRoutePlanner([wdCfg], wdOpt).BuildSegments("felis", wdAtlas, null, []).Single();
+        var wdMap = wdSeg.CheckpointsByWaypointIndex.Values.ToDictionary(cp => cp.ChestId, cp => cp.AllowWalkDismount);
+        Check(wdMap["c-forbid"] == false && wdMap["c-allow"] == true && wdMap["c-default"] == null,
+            "allow_walk_dismount tri-state override propagates false/true/null to checkpoints");
+        bool badWalkDismount = false;
+        try { ChestCoordinateTransform.ParseMapPlanConfigJson(walkDismountJson.Replace("false", "\"bad\"")); }
+        catch (DataError) { badWalkDismount = true; }
+        Check(badWalkDismount, "non-boolean allow_walk_dismount rejects invalid catalog");
     }
 }

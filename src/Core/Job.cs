@@ -1,5 +1,24 @@
 namespace Apap.Core;
 
+// Owned by one map job for the duration of its own round loop. The original
+// queue, saved workflow and protected discoveries never contain these counts.
+public sealed class LineFaults
+{
+    public const int Limit = 3;
+    private readonly Dictionary<string, int> _streaks = new(StringComparer.Ordinal);
+    private long _lastSkippedRun = -1;
+    public bool IgnoreErrors { get; init; }
+    public bool Unresolved => !IgnoreErrors && _streaks.Count != 0;
+    public bool Excluded(string id) => !IgnoreErrors && _streaks.GetValueOrDefault(id) >= Limit;
+    public bool ContinueAfterPartial(long? run) => IgnoreErrors || _lastSkippedRun == run;
+    public int Skip(string id, long run)
+    {
+        _lastSkippedRun = run;
+        return _streaks[id] = _streaks.GetValueOrDefault(id) + 1;
+    }
+    public void Succeeded(string id) => _streaks.Remove(id);
+}
+
 public sealed record ProductionOrder(int Recipe, int Quantity, bool High = false);
 public sealed record SeedOptions(bool Buy = true, bool Add = true, bool High = false, int IntervalMinutes = 120);
 public sealed record HomeOptions(string[] Modules, bool Harvest, bool Repeat,
@@ -16,7 +35,7 @@ public sealed record FarmOverrides(bool? Smart = null, string[]? Axis = null, in
     System.Text.Json.Nodes.JsonObject? Rotation = null, bool? ShinyAxis = null,
     bool? Scan = null, double RefreshSeconds = 15, int? DeathRetryCount = null,
     bool? PatrolLanding = null, bool? RequireWorld = null, bool? PauseOnFind = null, double? MinimapScore = null, string? BossVisit = null, int? StationSeconds = null,
-    string? FindAction = null, bool? FullSearch = null, bool? VerifyTeam = null);
+    string? FindAction = null, bool? FullSearch = null, bool? VerifyTeam = null, bool? IgnoreErrors = null);
 
 public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
     int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,
@@ -28,6 +47,9 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public int Building { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int[]? VisitNests { get; init; }
 
     // The playlist copied into this step, independent of the plugin and the current subscription.
     public PackVersion? SourcePack { get; init; }
@@ -43,8 +65,24 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     [System.Text.Json.Serialization.JsonIgnore]
     public bool ReadsJournal { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public LineFaults? Faults { get; private init; }
+
+    public Job ForRounds() => Lines is { Length: > 0 } && Rounds is 0 or > 1
+        ? this with { Faults = new() { IgnoreErrors = FarmSettings?.IgnoreErrors == true } } : this;
+
     public bool AllLinesHeld(IReadOnlySet<string> held) =>
-        FarmSettings?.FindAction != "off" && Lines is { Length: > 0 } && Lines.All(held.Contains);
+        Lines is { Length: > 0 } && Lines.All(id => Faults?.Excluded(id) == true ||
+            FarmSettings?.FindAction != "off" && held.Contains(id));
+
+    // Keep a partial map in the rotation; the journal still records the missed lines.
+    public bool EndsWorkflowStep(string result, bool exhausted, long? run = null) => result switch
+    {
+        "task.partial" when Faults?.ContinueAfterPartial(run) == true => false,
+        "task.partial" => Rounds != 0 || Lines == null,
+        "task.failed" or "task.unavailable" => exhausted,
+        _ => false
+    };
 
     public bool SkipCompleted(IReadOnlyDictionary<string, bool>? results) =>
         Resume && Plan?.ResumeByRoute == true && results?.GetValueOrDefault(RouteId) == true;

@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "capabilities": ["nav.goto", "task.read"],
+  "actions": {
+    "go": {
+      "label": "前往指定坐标", "sources": ["manual"], "entry": "move",
+      "parameters": {
+        "x": { "type": "integer", "label": "目标 X", "min": 0, "max": 2099, "default": 961 },
+        "y": { "type": "integer", "label": "目标 Y", "min": 0, "max": 2099, "default": 558 },
+        "radius": { "type": "integer", "label": "到达半径（米）", "min": 1, "max": 60, "default": 5 }
+      },
+      "outputs": {},
+      "nodes": {
+        "move": {
+          "op": "nav.goto", "mapId": "sprout-valley", "mapVersion": "1",
+          "target": { "x": { "param": "x" }, "y": { "param": "y" }, "radiusM": { "param": "radius" } }
+        }
+      }
+    },
+    "review": {
+      "label": "读取该目标的导航结果", "sources": ["manual"], "entry": "last",
+      "parameters": {
+        "x": { "type": "integer", "label": "目标 X", "min": 0, "max": 2099, "default": 961 },
+        "y": { "type": "integer", "label": "目标 Y", "min": 0, "max": 2099, "default": 558 },
+        "radius": { "type": "integer", "label": "到达半径（米）", "min": 1, "max": 60, "default": 5 }
+      },
+      "outputs": { "known": "boolean", "arrived": "boolean" },
+      "outputLabels": { "known": "有匹配记录", "arrived": "该次导航确认到达" },
+      "nodes": {
+        "last": {
+          "op": "task.result", "action": "go", "node": "move", "maxAgeSec": 900,
+          "routes": { "done": "yes", "partial": "no", "failed": "no", "unavailable": "no", "stopped": "no", "missing": "unknown" }
+        },
+        "yes": { "op": "finish", "status": "success", "values": { "known": true, "arrived": true } },
+        "no": { "op": "finish", "status": "partial", "values": { "known": true, "arrived": false } },
+        "unknown": { "op": "finish", "status": "partial", "values": { "known": false, "arrived": false } }
+      }
+    }
+  }
+}

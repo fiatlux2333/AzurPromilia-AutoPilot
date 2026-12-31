@@ -227,7 +227,7 @@ public sealed partial class GameSession
         if (since == null && _walkingLock.Pending)
         {
             run.Release();
-            if (CheckFarmDirection || limit.HasValue) Discontinuity++;
+            if (CheckFarmDirection || limit.HasValue) BreakContinuity();
         }
         switch (decision)
         {
@@ -261,10 +261,12 @@ public sealed partial class GameSession
         if (result == FormationResult.Confirmed && frame != null && _pendingClearAt is long at)
             ConfirmMobClear(frame, at);
         _pendingClearAt = null;
+        if (result == FormationResult.NoPage) ResetStationSweep();
         if (result == FormationResult.Review) run.RequestReview();
         else _probeAfter = run.NowMs + (result == FormationResult.NoPage ? 0 : 1020);
     }
     private bool _sawMobBar, _wideStar, _wideScan;
+    private const int RescanTimeoutMs = 5000;
     private int _absentBars, _rescanAttempt;
     private long _rescanUntil, _comboUntil;
     private long? _lowMobAt, _mobClearedAt;
@@ -294,6 +296,8 @@ public sealed partial class GameSession
 
     private void ClearRescan()
     {
+        // Only a completed sweep can also finish the station's waiting phase.
+        if (_rescanUntil != 0 && !StationSweepEmpty) ResetStationSweep();
         _farmView?.ForgetSliver();
         _rescanTurn.Clear();
         _sawMobBar = _wideStar = _wideScan = false;
@@ -355,9 +359,10 @@ public sealed partial class GameSession
         ResetApproach();
         _lowMobAt = candidate;
         _comboUntil = comboUntil;
-        _probeAfter = now;
+        _probeAfter = lost ? now : now + FarmGuard.RescanDelayMs;
         _wideScan = lost;
-        _rescanUntil = now + 5000;
+        ResetStationSweep();
+        _rescanUntil = _probeAfter + RescanTimeoutMs;
         string message = lost ? "farm.lostScan" : "farm.rescan";
         run.Status(message);
         run.Log.Add(message);
@@ -367,7 +372,7 @@ public sealed partial class GameSession
 
     private void TurnForRescan()
     {
-        if (!FullSearch) return;
+        if (!FullSearch || FourWayStation) return;
         int dx = FarmGuard.ProbeOffset(_wideScan, _rescanAttempt, Calibration.PixelsPerDegree);
         if (dx != 0) QueueTurn(_rescanTurn, dx, _wideScan ? Math.Max(3, (Math.Abs(dx) + 459) / 460) : 2, 100);
     }
@@ -377,9 +382,7 @@ public sealed partial class GameSession
         long now = run.NowMs;
         if (now < _rescanUntil)
         {
-            if (frame.Sequence == _lastDecision) return true;
-            bool lastProbe = _rescanAttempt == 2 && _lookStep == 2 && now >= _lookAt;
-            if (_lowMobAt.HasValue && lastProbe) _boundaryAfter = 0;
+            if (frame.Sequence == _lastDecision || frame.CapturedMs < _probeAfter) return true;
             if (!ObserveBoundary(frame, scene, run, cancel)) return true;
             if (_lowMobAt.HasValue && _positionFrame == frame.Sequence && FarmView.Prepare(frame) && FarmView.Combo)
                 _comboUntil = frame.CapturedMs + BossReviewClock.ComboHoldMs;
@@ -396,18 +399,25 @@ public sealed partial class GameSession
                 }
             }
             if (ProbeOrdinary(frame, scene, run, cancel)) return true;
-            if (VerifyTeam && _rescanAttempt == 3 && !_watchedBoss.HasValue &&
-                frame.CapturedMs >= _comboUntil && !scene.InCombat && !scene.Transition &&
-                FarmView.Prepare(frame) && !FarmView.Combo &&
-                _stationTeam.Begin(this, frame, run, now, run.Live.GoalIndex + 1))
+            bool complete = FourWayStation ? StationSweepEmpty : _rescanAttempt == 3;
+            if (complete && frame.CapturedMs >= _comboUntil && !scene.InCombat && !scene.Transition)
             {
-                _pendingClearAt = _positionFrame == frame.Sequence ? _lowMobAt : null;
-                ClearRescan();
-                return true;
+                // The last camera check can fall between scheduled position fixes.
+                if (_lowMobAt.HasValue && _positionFrame != frame.Sequence)
+                {
+                    _boundaryAfter = 0;
+                    if (!ObserveBoundary(frame, scene, run, cancel)) return true;
+                }
+                long? cleared = _positionFrame == frame.Sequence ? _lowMobAt : null;
+                if (VerifyTeam && !_watchedBoss.HasValue && FarmView.Prepare(frame) && !FarmView.Combo &&
+                    _stationTeam.Begin(this, frame, run, now, run.Live.GoalIndex + 1))
+                {
+                    _pendingClearAt = cleared;
+                    ClearRescan();
+                    return true;
+                }
+                if (cleared is long at) ConfirmMobClear(frame, at);
             }
-            if (_lowMobAt is long at && _rescanAttempt == 3 && _positionFrame == frame.Sequence &&
-                frame.CapturedMs >= _comboUntil && !scene.InCombat && !scene.Transition)
-                ConfirmMobClear(frame, at);
         }
         ClearRescan();
         _probeAfter = now + 1020;

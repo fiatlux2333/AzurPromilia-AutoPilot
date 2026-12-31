@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "capabilities": ["nav.read"],
+  "actions": {
+    "near": {
+      "label": "检查与迹影崖谷起点的距离",
+      "sources": ["manual"],
+      "parameters": {
+        "radius": { "type": "integer", "label": "半径（米）", "min": 1, "max": 3000, "default": 25 }
+      },
+      "outputs": { "located": "boolean", "inside": "boolean" },
+      "outputLabels": { "located": "已定位", "inside": "在范围内" },
+      "entry": "check",
+      "nodes": {
+        "check": {
+          "op": "nav.locate", "mapId": "sprout-valley", "mapVersion": "1",
+          "target": { "x": 961.49213404, "y": 557.65174876, "radiusM": { "param": "radius" } },
+          "timeoutMs": 5000, "attempts": 2, "onMatch": "nearby", "onMismatch": "far", "onTimeout": "unknown"
+        },
+        "nearby": { "op": "finish", "status": "success", "values": { "located": true, "inside": true } },
+        "far": { "op": "finish", "status": "success", "values": { "located": true, "inside": false } },
+        "unknown": { "op": "finish", "status": "partial", "values": { "located": false, "inside": false } }
+      }
+    },
+    "locate": {
+      "label": "读取新芽山谷当前位置",
+      "sources": ["manual"], "parameters": {}, "outputs": {}, "entry": "find",
+      "nodes": {
+        "find": {
+          "op": "nav.locate", "mapId": "sprout-valley", "mapVersion": "1",
+          "timeoutMs": 5000, "onMatch": "located", "onTimeout": "unknown"
+        },
+        "located": { "op": "finish", "status": "success", "values": {} },
+        "unknown": { "op": "finish", "status": "partial", "values": {} }
+      }
+    }
+  }
+}

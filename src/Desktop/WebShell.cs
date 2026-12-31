@@ -20,12 +20,14 @@ internal sealed partial class Shell
     private int _pageGeneration;
     private long _coverageAck;
     private int _pauseSequence;
+    private int _scanStops, _farmStops, _communityStops;
     internal int PendingCommands { get; private set; }
 
     internal void InvalidatePendingControl()
     {
         if (_remote == null) return;
         Interlocked.Increment(ref _pauseSequence);
+        _remote.PauseClientClose();
         EpochChanged();
     }
 
@@ -167,8 +169,13 @@ internal sealed partial class Shell
         if (uri.Scheme == "https" && uri.Host == "atlas.next.invalid" && uri.IsDefaultPort &&
             uri.AbsolutePath == "/cloud.jpg" && args.Request.Method == "GET" && _remote == null)
         {
-            var bytes = _workspace?.CloudPreview;
             const string headers = "Content-Type: image/jpeg\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff";
+            if (_workspace is { MaskCloudPreview: true } workspace)
+            {
+                ServeGenerated(core, args, _ => headers, () => Task.FromResult(workspace.MaskedCloudPreview()));
+                return;
+            }
+            var bytes = _workspace?.CloudPreview;
             args.Response = bytes == null
                 ? core.Environment.CreateWebResourceResponse(null, 204, "No Content", headers)
                 : core.Environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK", headers);
@@ -187,14 +194,14 @@ internal sealed partial class Shell
         }
         if (_remote != null)
         {
-            ServeGenerated(core, args, image, () => _remote.Image(uri));
+            ServeGenerated(core, args, image.Headers, () => _remote.Image(uri));
             return;
         }
         if (_workspace == null) return;
         if (image.Generated)
         {
             var cancel = _closing.Token;
-            ServeGenerated(core, args, image, () => image.Generate(_workspace, cancel));
+            ServeGenerated(core, args, image.Headers, () => image.Generate(_workspace, cancel));
             return;
         }
         string? path = image.FilePath(_workspace);
@@ -212,7 +219,7 @@ internal sealed partial class Shell
     }
 
     private async void ServeGenerated(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args,
-        SessionResource image, Func<Task<(byte[] Bytes, string ContentType)?>> render)
+        Func<string, string> headers, Func<Task<(byte[] Bytes, string ContentType)?>> render)
     {
         var deferral = args.GetDeferral();
         _pending++;
@@ -223,7 +230,7 @@ internal sealed partial class Shell
             args.Response = result == null
                 ? core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
                 : core.Environment.CreateWebResourceResponse(new MemoryStream(result.Value.Bytes, writable: false),
-                    200, "OK", image.Headers(result.Value.ContentType));
+                    200, "OK", headers(result.Value.ContentType));
         }
         catch (Exception error)
         {
@@ -322,7 +329,7 @@ internal sealed partial class Shell
                 FileName = "APAP-" + ReadFileName(body.GetProperty("plan").GetProperty("name").GetString()) + ".workflow.json"
             },
             "importRoute" => new OpenFileDialog { Title = T("dialog.route"), Filter = T("filter.json") },
-            "importPack" => new OpenFileDialog { Title = T("dialog.pack"), Filter = T("filter.zip") },
+            "importPack" or "importCommunity" => new OpenFileDialog { Title = T("dialog.pack"), Filter = T("filter.zip") },
             "exportPack" or "exportRoute" or "exportPlaylist" => new SaveFileDialog
             {
                 Title = T("dialog.export"), Filter = T("filter.zip"), FileName = "APAP-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
@@ -341,6 +348,15 @@ internal sealed partial class Shell
         return dialog?.ShowDialog(this) == true ? dialog.FileName : null;
     }
 
+    // A targeted stop can arrive while the dispatcher awaits the child view.
+    private int TargetedStops(string command) => command switch
+    {
+        "codexScanStart" => _scanStops,
+        "codexFarmStart" => _farmStops,
+        "communityRun" => _communityStops,
+        _ => 0
+    };
+
     private async Task<string> InvokeRemote(string id, string command, JsonElement body, string? file, int? epoch, CancellationToken cancel)
     {
         string root = _controller.Root;
@@ -354,13 +370,20 @@ internal sealed partial class Shell
         string? shot = null;
         if (folder == null)
         {
-            if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "resume")
+            if (command == "codexScanStop") _scanStops++;
+            if (command == "codexFarmStop") _farmStops++;
+            if (command == "communityCancel") _communityStops++;
+            if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "communityRun" or "resume")
             {
                 int pause = Volatile.Read(ref _pauseSequence);
+                int stops = TargetedStops(command);
                 await _controller.WaitForView(cancel);
-                if (pause != Volatile.Read(ref _pauseSequence) || epoch != _remote!.Epoch) throw new DataError("error.cancelled");
+                if (stops != TargetedStops(command) || pause != Volatile.Read(ref _pauseSequence) || epoch != _remote!.Epoch)
+                    throw new DataError("error.cancelled");
+                if (command is "start" or "resume" or "communityRun") _remote.AllowClientClose();
             }
-            string reply = await _remote!.Ask("invoke", new { id, command, body, file }, 600, epoch);
+            int seconds = command is "start" or "explore" or "codexScanStart" or "codexFarmStart" ? 660 : 600;
+            string reply = await _remote!.Ask("invoke", new { id, command, body, file }, seconds, epoch);
             if (command != "copyScreenshot") return reply;
             using var doc = JsonDocument.Parse(reply);
             if (!doc.RootElement.GetProperty("ok").GetBoolean()) return reply;
@@ -398,6 +421,7 @@ internal sealed partial class Shell
                 _coverageAck = ack.GetInt64();
                 return;
             }
+            if (ReceiveExternal(message)) return;
             if (message.TryGetProperty("controlReady", out _))
             {
                 SendEpoch();
@@ -425,7 +449,7 @@ internal sealed partial class Shell
             int? epoch = message.TryGetProperty("epoch", out var stamp) && stamp.ValueKind == JsonValueKind.Number &&
                 stamp.TryGetInt32(out int value) ? value : null;
             if (_remote != null && command == "pause") InvalidatePendingControl();
-            if (_remote != null && command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "resume" or "sessionLaunch")
+            if (_remote != null && command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "communityRun" or "resume" or "sessionLaunch")
             {
                 // The renderer counts pauses too; only emergency edges advance the worker pipe.
                 epoch -= Volatile.Read(ref _pauseSequence);
@@ -437,7 +461,8 @@ internal sealed partial class Shell
                 throw new DataError("session.power");
             // A native file dialog must run after the WebView callback has returned.
             bool session = command.StartsWith("session", StringComparison.Ordinal);
-            string? file = session || _remote != null && command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "pause" or "stop" or "resume" or "feedbackMark"
+            string? file = session || _remote != null && command is "start" or "explore" or "codexScanStart" or "codexFarmStart"
+                or "codexScanStop" or "codexFarmStop" or "communityRun" or "communityCancel" or "pause" or "stop" or "resume" or "feedbackMark"
                 ? null : await Dispatcher.InvokeAsync(() => _closing.IsCancellationRequested ? null : Dialog(command, body), DispatcherPriority.Normal);
             var cancel = _closing.Token;
             cancel.ThrowIfCancellationRequested();

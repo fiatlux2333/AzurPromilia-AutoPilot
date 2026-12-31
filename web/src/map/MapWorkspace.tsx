@@ -49,7 +49,9 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
   const fallback = batch.checked.find(row => row.mapId === atlas?.id && !batch.hidden.includes(row.id))
   const selectedHere = !batch.hidden.includes(selected) && candidates?.some(row => row.id === selected && row.mapId === atlas?.id) &&
     (shiny || page !== 'map' || patrol.previewId === selected || patrol.checked.some(row => row.id === selected))
-  const routeId = reviewing ? '' : live ? live.id : (selectedHere || page !== 'map' && !shiny ? selected : fallback?.id ?? '')
+  // A one-off ground destination has a live target but no library row. Never mark a selected line as its route.
+  const routeId = reviewing || (page === 'map' && running && !live) ? '' :
+    live ? live.id : (selectedHere || page !== 'map' && !shiny ? selected : fallback?.id ?? '')
   const summary = live || candidates?.find(row => row.id === routeId && row.mapId === atlas?.id)
   const route = editing ? ed.route : summary && view?.row === summary ? view.route : undefined
   const preview = usePlan(shiny || editing && ed.invalidPoint >= 0 ? undefined : route, atlas?.revision,
