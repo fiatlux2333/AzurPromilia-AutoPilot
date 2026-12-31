@@ -1,0 +1,13 @@
+{
+  "id": "example.scene-guide",
+  "version": "1.0.0",
+  "title": "游戏页面观察助手",
+  "author": "APAP Example",
+  "description": "检查当前页面，或等待你从菜单、地图手动返回大世界。每次确认需要连续两帧，插件不会操作游戏。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": { "plugin.json": "86f4a4c4a4aa395f86ab552e6ec78b75e8aab3962282ea4479a0178d64b077e2" }
+}

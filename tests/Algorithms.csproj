@@ -1,6 +1,27 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../src/Games/AzurPromilia/CommunityProgram.cs" Link="CommunityProgram.cs"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/material-plan/plugin.json" LogicalName="community.material-plan"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/calculations.json" LogicalName="community.calculations"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/action-cases.json" LogicalName="community.action-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/cases.json" LogicalName="community.cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/codex-list/plugin.json" LogicalName="community.codex-list"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/home-drafts/plugin.json" LogicalName="community.home-drafts"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/world-ready/plugin.json" LogicalName="community.world-ready"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/scene-guide/plugin.json" LogicalName="community.scene-guide"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/scene-cases.json" LogicalName="community.scene-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/world-signals/plugin.json" LogicalName="community.world-signals"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/signal-cases.json" LogicalName="community.signal-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/map-check/plugin.json" LogicalName="community.map-check"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/nav-cases.json" LogicalName="community.nav-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/patrol-request/plugin.json" LogicalName="community.patrol-request"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/patrol-cases.json" LogicalName="community.patrol-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/goto-check/plugin.json" LogicalName="community.goto-check"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/patrol-followup/plugin.json" LogicalName="community.patrol-followup"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/task-cases.json" LogicalName="community.task-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/reward-check/plugin.json" LogicalName="community.reward-check"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/reference-cases.json" LogicalName="community.reference-cases"/>
     <EmbeddedResource Include="../src/Windows/ChildDialogWords.json" LogicalName="ChildDialogWords.json"/>
     <Compile Include="../src/Games/AzurPromilia/FlightClearance.cs" Link="FlightClearance.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ReturnClearance.cs" Link="ReturnClearance.cs"/>
@@ -11,6 +32,7 @@
     <Compile Include="../src/Windows/ChildDialogRule.cs" Link="ChildDialogRule.cs"/>
     <Compile Include="../src/Windows/CaptureRecovery.cs" Link="CaptureRecovery.cs"/>
     <Compile Include="../src/Windows/Cloud/CloudInputBackoff.cs" Link="CloudInputBackoff.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/GameStartPolicy.cs" Link="GameStartPolicy.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PageRecovery.cs" Link="PageRecovery.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PinSurface.cs" Link="PinSurface.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/FlightHeight.cs" Link="Spatial/FlightHeight.cs"/>
@@ -24,7 +46,9 @@
     <Compile Include="../src/Games/AzurPromilia/Farm/LandingScan.cs" Link="LandingScan.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/Stuck.cs" Link="Base/Stuck.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/Recovery.cs" Link="Base/Recovery.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Base/LaunchWindow.cs" Link="Base/LaunchWindow.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/Confirm.cs" Link="Base/Confirm.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Base/TakeoffTiming.Durations.cs" Link="Base/TakeoffTiming.Durations.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/BossOutcome.cs" Link="BossOutcome.cs" />
     <Compile Include="../src/Plugins/EggThief/EggTargets.cs" Link="Eggs/EggTargets.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/CodexCards.cs" Link="CodexCards.cs"/>
@@ -37,6 +61,7 @@
     <Compile Include="../src/Plugins/ShinyFarm/StationCooldowns.cs" Link="StationCooldowns.cs" />
     <ProjectReference Include="../src/Core/Core.csproj"/>
     <Compile Include="../src/Core/ProgressKeys.cs" Link="ProgressKeys.cs"/>
+    <Compile Include="../src/Core/RoundFaults.cs" Link="RoundFaults.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ClientRules.cs" Link="ClientRules.cs"/>
     <Compile Include="../src/Plugins/JapaneseClient/RegionNavigation.cs" Link="RegionNavigation.cs"/>
     <Compile Include="../src/Plugins/JapaneseClient/ChestRecognition.cs" Link="ChestRecognition.cs"/>
@@ -44,12 +69,15 @@
     <Compile Include="../src/Games/AzurPromilia/OcrReadiness.cs" Link="OcrReadiness.cs"/>
     <Compile Include="../src/Games/AzurPromilia/MillView.cs" Link="MillView.cs"/>
     <Compile Include="../src/Plugins/Home/HomeBuildings.cs" Link="HomeBuildings.cs"/>
+    <Compile Include="../src/Plugins/Home/EggSelection.cs" Link="EggSelection.cs"/>
     <Compile Include="../src/Plugins/Home/SmeltPlan.cs" Link="SmeltPlan.cs"/>
     <Compile Include="../src/Plugins/Home/MillOrder.cs" Link="MillOrder.cs"/>
+    <Compile Include="../src/Plugins/Home/QueueTime.cs" Link="QueueTime.cs"/>
     <Compile Include="../src/Plugins/Home/SeedSelection.cs" Link="SeedSelection.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeSchedule.cs" Link="HomeSchedule.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeHarvest.cs" Link="HomeHarvest.cs"/>
     <Compile Include="../src/Games/AzurPromilia/KiboAssociations.cs" Link="KiboAssociations.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/NearTeleport.cs" Link="NearTeleport.cs"/>
     <Compile Include="../src/Games/AzurPromilia/SiteCoverage.cs" Link="SiteCoverage.cs"/>
     <Compile Include="../src/Games/AzurPromilia/DiscoveryIndex.cs" Link="DiscoveryIndex.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ExplorationArchive.cs" Link="ExplorationArchive.cs"/>
@@ -64,6 +92,7 @@
     <Compile Include="../src/Games/AzurPromilia/Vision/HatchCard.cs" Link="HatchCard.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/InteractionRows.cs" Link="InteractionRows.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/Scene.cs" Link="Scene.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Vision/EggPage.cs" Link="EggPage.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/OverlayRegion.cs" Link="OverlayRegion.cs"/>
     <Compile Include="../src/Plugins/WorldLevel/LevelReading.cs" Link="LevelReading.cs"/>
     <Compile Include="../src/Games/AzurPromilia/MapCatalog.cs" Link="MapCatalog.cs"/>
@@ -71,6 +100,7 @@
     <Compile Include="../src/Games/AzurPromilia/Vision/OverlayStillness.cs" Link="OverlayStillness.cs"/>
     <Compile Include="../src/Games/AzurPromilia/OverlayEdge.cs" Link="OverlayEdge.cs"/>
     <Compile Include="../src/Desktop/CalibrationCache.cs" Link="CalibrationCache.cs"/>
+    <Compile Include="../src/Desktop/DesktopClients.cs" Link="DesktopClients.cs"/>
     <Compile Include="../src/Games/AzurPromilia/TurnCalibration.cs" Link="TurnCalibration.cs"/>
     <Compile Include="../src/Games/AzurPromilia/CloudDelay.cs" Link="CloudDelay.cs"/>
     <Compile Include="../src/Games/AzurPromilia/CloudMotion.cs" Link="CloudMotion.cs"/>

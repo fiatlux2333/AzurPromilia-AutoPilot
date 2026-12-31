@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "capabilities": ["scene.read"],
+  "parameters": {
+    "waitMs": {"type": "integer", "label": "等待时间（毫秒）", "min": 1000, "max": 10000, "default": 5000}
+  },
+  "outputs": {"ready": "boolean"},
+  "entry": "observe",
+  "nodes": {
+    "observe": {
+      "op": "scene.wait",
+      "page": "ap.world",
+      "timeoutMs": {"param": "waitMs"},
+      "onMatch": "ready",
+      "onTimeout": "unknown"
+    },
+    "ready": {"op": "finish", "status": "success", "values": {"ready": true}},
+    "unknown": {"op": "finish", "status": "partial", "values": {"ready": false}}
+  }
+}

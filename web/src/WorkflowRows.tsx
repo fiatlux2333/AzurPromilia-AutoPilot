@@ -48,7 +48,6 @@ export function WorkflowTaskDialog({ item, adding, close, save }: {
   const chests = useChestPlans(draft.kind === 'dailyChests' && map ? [map] : [])
   const shiny = draft.kind === 'farm_shiny'
   const issue = (shiny || draft.kind === 'patrol') && (routeIssue(draft, shiny ? farmShiny.catalog : patrol.catalog)
-    || shiny && (draft.loopSource ?? 'task') === 'task' && !farmShiny.loop.rounds && 'wf.farmShinyUnbounded'
     || shiny && draft.loopSource === 'custom' && !draft.rounds && 'wf.specifyRounds')
   return <Dialog title={t(adding ? 'wf.addTitle' : 'wf.editTitle', { name: t('task.' + draft.kind) })}
     className="wf-task-dialog" focusBody close={close} footer={<>

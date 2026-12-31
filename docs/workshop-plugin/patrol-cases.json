@@ -1,0 +1,16 @@
+[
+  ["capabilities", ["nav.read"], "community.permission"],
+  ["capabilities", ["scene.read","task.patrol"], "community.permission"],
+  ["actions.request.sources", ["workflow"], "community.schema"],
+  ["actions.request.outputs", {"arrived":"boolean"}, "community.schema"],
+  ["actions.request.nodes.offer.mapId", "", "community.schema"],
+  ["actions.request.nodes.offer.routeId", "", "community.schema"],
+  ["actions.request.nodes.offer.routeId", "../routes/a.json", "community.schema"],
+  ["actions.request.nodes.offer.routeId", {"param":"route"}, "community.schema"],
+  ["actions.request.nodes.offer.op", "task.run", "community.schema"],
+  ["actions.request.nodes.offer.rounds", 2, "community.schema"],
+  ["actions.request.nodes.offer.loop", true, "community.schema"],
+  ["actions.request.nodes.offer.jobs", [], "community.schema"],
+  ["actions.request.nodes.offer.onSuccess", "offer", "community.schema"],
+  ["actions.nearStart.nodes.check.onMismatch", "check", "community.graph"]
+]

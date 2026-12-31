@@ -1,0 +1,88 @@
+[
+  [
+    "plan",
+    {},
+    {
+      "missing": 93,
+      "runs": 12,
+      "minutes": 36
+    }
+  ],
+  [
+    "plan",
+    {
+      "double": true
+    },
+    {
+      "missing": 93,
+      "runs": 6,
+      "minutes": 18
+    }
+  ],
+  [
+    "plan",
+    {
+      "owned": 120
+    },
+    {
+      "missing": 0,
+      "runs": 0,
+      "minutes": 0
+    }
+  ],
+  [
+    "plan",
+    {
+      "goal": 1,
+      "owned": 200
+    },
+    {
+      "missing": 0,
+      "runs": 0,
+      "minutes": 0
+    }
+  ],
+  [
+    "plan",
+    {
+      "goal": 100000,
+      "owned": 0,
+      "minutes": 120,
+      "rate": 1
+    },
+    {
+      "missing": 100000,
+      "runs": 100000,
+      "minutes": 12000000
+    }
+  ],
+  [
+    "budget",
+    {},
+    {
+      "stock": 107,
+      "enough": false
+    }
+  ],
+  [
+    "budget",
+    {
+      "rounds": 12
+    },
+    {
+      "stock": 123,
+      "enough": true
+    }
+  ],
+  [
+    "budget",
+    {
+      "rounds": 0,
+      "owned": 120
+    },
+    {
+      "stock": 120,
+      "enough": true
+    }
+  ]
+]

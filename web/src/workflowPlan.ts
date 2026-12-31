@@ -37,7 +37,9 @@ export type Row = {
   routeIds?: string[]; lines?: string[]; intervalSec?: number
   loopSource?: LoopSource | 'custom'
 }
-export type Plan = { id: string; name: string; rows: Row[] }
+// Plan edits preserve this symbol. Only the local library saves the notice, outside the plan.
+export const homeMigration = Symbol('homeMigration')
+export type Plan = { id: string; name: string; rows: Row[]; [homeMigration]?: { removed: Kind[]; disabled: Kind[] } }
 export type Library = { plans: Plan[]; selected: string }
 export function packLabel(pack: Job['sourcePack']) {
   return pack && `${pack.id}@${pack.version}`
@@ -87,7 +89,7 @@ export function farmPreferences(loop: FarmLoop, reset?: 'axis' | 'general'): Far
   const output = saved ? { smart, delay, axis, rotation: { ...defaults, ...skills } }
     : { smart: true, delay: 140, rotation: defaults }
   return { ...(reset === 'general' ? defaultFarmLoop : loop), party: undefined,
-    settings: { deathRetryCount: 0, patrolLanding: true, bossVisit: 'dailyVisit', fullSearch: true, verifyTeam: false,
+    settings: { deathRetryCount: 0, patrolLanding: true, bossVisit: 'dailyVisit', fullSearch: true, verifyTeam: false, ignoreErrors: false,
       findAction: reset !== 'general' && oldPause === true ? 'pause' : 'skip', requireWorld: true, minimapScore: 0,
       ...(reset === 'general' ? {} : general), ...output, shinyAxis: reset !== 'axis' && !!shinyAxis } }
 }
@@ -128,7 +130,7 @@ export function readFarmSettings(raw: unknown): FarmOverrides | undefined {
   if (source.findAction === 'off' || source.findAction === 'skip' || source.findAction === 'pause')
     out.findAction = source.findAction
   else if (typeof source.pauseOnFind === 'boolean') out.pauseOnFind = source.pauseOnFind
-  for (const key of ['shinyAxis', 'scan', 'patrolLanding', 'requireWorld', 'fullSearch', 'verifyTeam'] as const)
+  for (const key of ['shinyAxis', 'scan', 'patrolLanding', 'requireWorld', 'fullSearch', 'verifyTeam', 'ignoreErrors'] as const)
     if (typeof source[key] === 'boolean') out[key] = source[key]
   if (range(source.minimapScore, 1)) out.minimapScore = source.minimapScore
   if (range(source.refreshSeconds, 180)) out.refreshSeconds = source.refreshSeconds
@@ -177,11 +179,12 @@ export function farmJobs(lines: Summary[], loop: FarmLoop, mapId?: string,
     if (loop.settings && lines.some(line => line.mapId === farmMap && !line.previewOnly &&
       (line.purpose === 'farm_mixed' || line.farmStations || (line.purpose === 'farm_shiny' && line.spatialVersion === 1))))
       job.farmSettings = loop.settings
-    else if (loop.settings?.findAction || loop.settings?.fullSearch === false || loop.settings?.verifyTeam)
+    else if (loop.settings?.findAction || loop.settings?.fullSearch === false || loop.settings?.verifyTeam || loop.settings?.ignoreErrors)
       job.farmSettings = {
         ...(loop.settings.findAction && { findAction: loop.settings.findAction }),
         ...(loop.settings.fullSearch === false && { fullSearch: false }),
         ...(loop.settings.verifyTeam && { verifyTeam: true }),
+        ...(loop.settings.ignoreErrors && { ignoreErrors: true }),
       }
     if (loop.settings?.smart == null && loop.party && lines.some(line => line.mapId === farmMap && !line.previewOnly && line.lineParty))
       job.party = { ...loop.party }
@@ -220,17 +223,50 @@ function validHome(h: Job['home']) {
         (o.high == null || typeof o.high === 'boolean')))
 }
 const retired = ['harvest','smelt','mill','hatch']
-export function migrateHome(rows: Row[]): Row[] {
-  const removed = new Set(flatten(rows).filter(r => retired.includes(r.kind)).map(r => r.id))
+export function migrateHome(rows: Row[]): Pick<Plan, 'rows' | typeof homeMigration> {
+  const old = flatten(rows).filter(r => retired.includes(r.kind))
+  if (!old.length) return { rows }
+  const removed = new Set(old.map(r => r.id))
+  const disabled: Kind[] = []
   const unavailable = new Set(removed)
   function keep(items: Row[]): Row[] {
     return items.filter(r => !removed.has(r.id)).map(r => {
       const dependent = [r.binding, r.when, ...r.rules ?? [], ...Object.values(r.bindings ?? {})].some(rule => rule && unavailable.has(rule.source))
-      if (dependent) for (const child of flatten([r])) unavailable.add(child.id)
+      if (dependent) {
+        if (r.enabled) disabled.push(r.kind)
+        for (const child of flatten([r])) unavailable.add(child.id)
+      }
       return { ...r, enabled: r.enabled && !dependent, body: keep(r.body), ...(r.alternate && { alternate: keep(r.alternate) }) }
     })
   }
-  return removed.size ? keep(rows) : rows
+  return { rows: keep(rows), [homeMigration]: { removed: old.map(r => r.kind), disabled } }
+}
+// Persist unread changes separately from the plans shared with other clients.
+export function serializeLibrary({ plans, selected }: Library) {
+  const pending = plans.flatMap(p => p[homeMigration] ? [[p.id, p[homeMigration]]] : [])
+  return JSON.stringify({ plans, selected, importedQueue: true,
+    pendingHome: pending.length ? Object.fromEntries(pending) : undefined })
+}
+export function parseLibrary(raw: string) {
+  const data: Library & { importedQueue?: boolean; pendingHome?: Record<string, Plan[typeof homeMigration]> } = JSON.parse(raw)
+  if (!valid(data)) throw new Error('queue.damaged')
+  const { plans, selected, importedQueue, pendingHome } = data
+  for (const plan of plans) {
+    Object.assign(plan, migrateHome(plan.rows))
+    const saved = pendingHome && !Array.isArray(pendingHome) && pendingHome[plan.id]
+    if (!plan[homeMigration] && saved && Array.isArray(saved.removed) && saved.removed.length &&
+        saved.removed.every(k => retired.includes(k)) && Array.isArray(saved.disabled) &&
+        saved.disabled.every(k => kinds.includes(k) && !retired.includes(k) && k !== 'shutdown' && k !== 'loop'))
+      plan[homeMigration] = { removed: saved.removed, disabled: saved.disabled }
+  }
+  return { plans, selected, importedQueue }
+}
+export function dismissMigration({ plans, selected }: Library): Library {
+  return { selected, plans: plans.map(p => {
+    if (p.id !== selected) return p
+    const { [homeMigration]: _changes, ...plan } = p
+    return plan
+  }) }
 }
 export function row(kind: Kind): Row {
   const slots = () => Array.from({ length: 12 }, () => ({ recipe: -1, quantity: 0 }))
@@ -258,6 +294,20 @@ export function copy(r: Row): Row {
 export function flatten(rows: Row[], enabledOnly = false): Row[] {
   return rows.flatMap(r => enabledOnly && !r.enabled ? [] :
     [r, ...flatten(r.body, enabledOnly), ...flatten(r.alternate ?? [], enabledOnly)])
+}
+/** A saved plan by its ID or its exact name. Names may repeat, so never pick one of several. */
+export function findPlan(plans: Plan[], key: string) {
+  const named = plans.filter(p => p.name.trim() === key)
+  const plan = plans.find(p => p.id === key) ?? named[0]
+  if (!plan) throw new Error('cli.notFound')
+  if (plan.id !== key && named.length > 1) throw new Error('cli.duplicate')
+  return plan
+}
+/** What would leave a run waiting for somebody at the screen. */
+export function attendedIssue(plan: Plan) {
+  const rows = flatten(plan.rows.filter(runnable), true)
+  return rows.some(r => r.kind === 'shutdown') ? 'cli.shutdown' :
+    rows.some(r => r.kind === 'patrol' && r.confirm) ? 'cli.confirm' : ''
 }
 export function copyRows(rows: Row[]) {
   const ids = new Map(flatten(rows).map(r => [r.id, crypto.randomUUID()]))
@@ -393,8 +443,16 @@ export function routeIssue(r: Row, available: Summary[]) {
 function checkBatch(r: Row) {
   if (r.kind === 'farm_shiny' && r.sourcePack && !r.lines?.length) throw new Error('pack.routeUnavailable')
 }
+export function invalidInfiniteFarm(rows: Row[], page: FarmLoop) {
+  const last = rows.filter(runnable).at(-1)
+  return flatten(rows, true).some(r => r.kind === 'farm_shiny' && !r.lines &&
+    (r.loopSource ?? 'task') === 'task' && page.rounds === 0 &&
+    (r !== last || r.repeats !== 1 || r.bindings?.rounds || r.binding && r.target === 'rounds'))
+}
 export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summary[] = [],
   farmShiny?: { lines: Summary[]; loop: FarmLoop }) {
+  const page = farmShiny?.loop ?? defaultFarmLoop
+  if (invalidInfiniteFarm(plan.rows, page)) throw new Error('wf.farmShinyUnbounded')
   const byId = new Map(routes.map(s => [s.id, s]))
   const available = new Set<string>()
   const jobs: Job[] = []
@@ -428,7 +486,6 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
             ...(farmShiny?.loop.settings && { farmSettings: farmShiny.loop.settings }) })
           break
         }
-        const page = farmShiny?.loop ?? defaultFarmLoop
         const source = r.loopSource ?? 'task'
         const lines = farmShiny?.lines ?? []
         const catalog = r.routeIds ? routesFor(routes.length ? routes : lines, 'farm_shiny') : []
@@ -439,7 +496,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         const selected = r.routeIds ? workflowSelection(r, catalog, []) : lines
         const batch = farmJobs(selected, page, r.map, source === 'custom' ? r : source)
         if (!batch.length) throw new Error('wf.noFarmShinyLines')
-        if (batch.some(j => !j.rounds)) throw new Error('wf.farmShinyUnbounded')
+        if (source === 'custom' && !r.rounds) throw new Error('wf.specifyRounds')
         jobs.push(...batch)
         break
       }
@@ -506,6 +563,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
 export function playlistForExport(plan: Plan, patrol: Job[], routes: Summary[], lines: Summary[],
   { rounds, multi, cooldownMin }: FarmLoop) {
   const { jobs } = compile(plan, patrol, '', routes, { lines, loop: { rounds, multi, cooldownMin } })
+  if (jobs.some(j => j.rounds === 0)) throw new Error('wf.infiniteExport')
   const byId = new Map(routes.map(route => [route.id, route]))
   // Match RoutePurpose.Named and the order in which the pack assigns filenames.
   const ids = new Set(jobs.flatMap(job => job.plugin === 'farm_shiny' ? job.lines ?? [] :
@@ -569,6 +627,7 @@ export function workflowFile(plan: Plan, clock: string): WorkflowFile {
   const rows = flatten(plan.rows)
   const version = rows.some(r => r.kind === 'condition' || r.rules || r.bindings) ? 3 : rows.some(r => r.binding || r.when) ? 2 : 1
   if (rows.some(r => r.sourcePack || "hard" in r)) plan = { ...plan, rows: plan.rows.map(shared) }
+  if (plan[homeMigration]) plan = { id: plan.id, name: plan.name, rows: plan.rows }
   return { format: 'apap-next.workflow', version, plan, clock }
 }
 
@@ -588,8 +647,9 @@ export function readWorkflow(text: string, plans: Plan[]) {
   const base = source.name.trim()
   let name = base
   for (let i = 2; plans.some(p => p.name === name); i++) name = base + ' (' + i + ')'
+  const migrated = migrateHome(source.rows)
   return {
-    plan: { id: crypto.randomUUID(), name, rows: copyRows(migrateHome(source.rows)) },
+    plan: { id: crypto.randomUUID(), name, ...migrated, rows: copyRows(migrated.rows) },
     clock: file.clock,
     disarmed: source.rows.some(r => r.kind === 'shutdown' && r.enabled),
   }

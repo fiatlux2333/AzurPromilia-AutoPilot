@@ -12,23 +12,17 @@ public sealed partial class GameSession : IDisposable
     private readonly MenuReturn _menu = new();
     private readonly PageRecovery _pageRecovery = new();
     private readonly Func<DeviceStatus> _device;
-    private readonly Action<string> _startClient;
     private readonly bool _fight;
     public FarmDiary Farming { get; } = new();
     private readonly Func<Scene, InputAction?>? _combat;
     private long _afterFrame = -1;
     private long _waitUntil;
     private long _missingSince;
-    private long _lastLaunch;
-    private long _obscuredAt;
-    private long _lastBlackAt;
-    private int _escapeStep;
     private long _lastWindow;
     private long _captureId;
     private long _delayFrame = -1;
     private bool _lostFocus;
     private string? _previousPage;
-    private string? _block;
     private bool _disengaged;
     private bool _recovering;
     internal int MinimumSettleMs { get; private set; }
@@ -187,12 +181,16 @@ public sealed partial class GameSession : IDisposable
         return _mapResult;
     }
     public int Discontinuity { get; private set; }
+    // Keep the last interruption through reacquisition; activity status can change independently.
+    public string? InterruptionReason { get; private set; }
     internal bool CombatViewMissing { get; private set; }
+    internal bool WaitingForFocus => _lostFocus;
     public string? BlockedReason { get; private set; }
     // The observation owns the frame; asynchronous consumers must retain it.
     public Action<RunContext, Frame>? OnBlockedFrame { get; init; }
     public bool Foreground => _device().Foreground;
     internal bool HasWorldCompass(Frame frame) => IsCurrent(frame) && _vision.HasWorldCompass(frame);
+    internal HudProfile WideHud => _vision.WideHud;
     internal double? FarmCamera(Frame frame, Scene scene, WorldPoint? position, double score) =>
         _vision.FarmCamera(frame, scene, Locator, position, score);
     /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
@@ -203,7 +201,7 @@ public sealed partial class GameSession : IDisposable
 
     /// <param name="fight">The owner clears battles itself and must keep observing and controlling during them.</param>
     public GameSession(Settings settings, GameAssets assets, ReadText text,
-        Func<DeviceStatus> device, Action<string> startClient, bool needMap,
+        Func<DeviceStatus> device, bool needMap,
         Func<Scene, InputAction?>? combat = null, TurnCalibration? calibration = null,
         FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false, bool enableScanner = true,
         Func<string, RegionDecision?>? navigation = null, FarmOverrides? farmSettings = null)
@@ -223,7 +221,6 @@ public sealed partial class GameSession : IDisposable
         _bossStarts = assets.BossStarts;
         _metersPerPixel = assets.Atlas.MetersPerPixel;
         _device = device;
-        _startClient = startClient;
         _fight = fight;
         _combat = combat;
         NavMesh = assets.NavMesh;
@@ -273,14 +270,19 @@ public sealed partial class GameSession : IDisposable
         _card.Reset();
         _menu.Reset();
         _pageRecovery.Reset();
-        _waitUntil = _missingSince = _obscuredAt = _lastWindow = 0;
+        _waitUntil = _missingSince = _lastWindow = 0;
         _afterFrame = -1;
-        _escapeStep = 0;
-        _previousPage = _block = null;
+        _previousPage = null;
         CombatViewMissing = false;
         BlockedReason = null;
         _disengaged = _recovering = false;
         Navigation.Reset();
+        BreakContinuity();
+    }
+
+    private void BreakContinuity()
+    {
+        InterruptionReason = null;
         Discontinuity++;
     }
 
@@ -346,16 +348,17 @@ public sealed partial class GameSession : IDisposable
         {
             run.Release();
             Spatial.Reset();
-            Discontinuity++;
+            BreakContinuity();
             _disengaged = true;
         }
+        InterruptionReason = reason;
         // A hard interruption can follow a brief unknown page while already disengaged.
         if (!frozen) CloudDelay?.Reset();
         run.Update(run.Live with { Status = reason, Pose = null, Spatial = null, HeadingDeg = null, CameraDeg = null,
             Confidence = 0, Prediction = null, Rejoin = null, Steering = null });
     }
 
-    private void Lost(RunContext run, CancellationToken cancel)
+    private void Lost(RunContext run)
     {
         var device = _device();
         Interrupt(run, device.State);
@@ -363,25 +366,6 @@ public sealed partial class GameSession : IDisposable
         _afterFrame = -1;
         _waitUntil = 0;
         _previousPage = null;
-        if (Settings.AutoRestart && device.State == "device.missing" && Settings.GameExe.Length > 0 &&
-            run.NowMs - _missingSince >= 15000 && (_lastLaunch == 0 || run.NowMs - _lastLaunch > 120000))
-        {
-            cancel.ThrowIfCancellationRequested();
-            _lastLaunch = run.NowMs;
-            try
-            {
-                _startClient(Settings.GameExe);
-                run.Log.Add("session.restart");
-            }
-            catch (InvalidOperationException ex) when (ex.Message == "device.clientRunning")
-            {
-                run.Log.Add("device.clientRunning");
-            }
-            catch (Exception ex)
-            {
-                run.Log.Add("session.restartFailed", ex.GetType().Name);
-            }
-        }
     }
 
     // Passive observation for a caller that owns the active dialog. Never issue recovery input.
@@ -394,11 +378,11 @@ public sealed partial class GameSession : IDisposable
 
     public bool MillReady(Frame frame) => IsCurrent(frame) && _vision.MillReady(frame);
 
-    private bool ReadyFrame(Frame? frame, RunContext run, CancellationToken cancel, bool keyboard)
+    private bool ReadyFrame(Frame? frame, RunContext run, bool keyboard)
     {
         if (frame == null)
         {
-            Lost(run, cancel);
+            Lost(run);
             return false;
         }
         var device = _device();
@@ -436,12 +420,11 @@ public sealed partial class GameSession : IDisposable
     private int _inputRevision;
 
     public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
-        bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
-        bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
+        bool awaitingReward = false, bool lookForInteraction = false, string? homeTarget = null, bool pendingCard = false,
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
         bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
         bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false,
-        bool stationaryProbe = false, bool insideProduction = false, WorldPoint? approachingBoss = null)
+        bool stationaryProbe = false, bool insideProduction = false, WorldPoint? approachingBoss = null, bool readEgg = false)
     {
         CombatViewMissing = false;
         BlockedReason = null;
@@ -453,7 +436,9 @@ public sealed partial class GameSession : IDisposable
         }
         if (run.InputWaitMs != _inputWait)
         {
-            position?.Teleport?.ExcludeInputWait(run.InputWaitMs - _inputWait);
+            long elapsed = run.InputWaitMs - _inputWait;
+            position?.Teleport?.ExcludeInputWait(elapsed);
+            _pageRecovery.ExcludeInputWait(elapsed);
             _inputWait = run.InputWaitMs;
         }
         if (run.InputRevision != _inputRevision)
@@ -461,11 +446,10 @@ public sealed partial class GameSession : IDisposable
             _inputRevision = run.InputRevision;
             // Forget failed page transitions, not the target, purchase phase or teleport.
             _menu.Reset();
-            _pageRecovery.Reset();
             Navigation.Reset();
-            _missingSince = _obscuredAt = 0;
+            _missingSince = 0;
             CloudDelay?.Reset();
-            Discontinuity++;
+            BreakContinuity();
         }
         if (position?.Teleport?.Expired(run.NowMs) == true)
         {
@@ -474,7 +458,7 @@ public sealed partial class GameSession : IDisposable
         }
         if (!pendingCard) _card.Reset();
         MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
-        if (!ReadyFrame(frame, run, cancel, position != null) || frame == null) return null;
+        if (!ReadyFrame(frame, run, position != null) || frame == null) return null;
         long now = run.NowMs;
         bool crestChecked = false;
         if (position?.Teleport is { Locating: false, NextCrestAt: long due } loadingTrip)
@@ -491,12 +475,12 @@ public sealed partial class GameSession : IDisposable
             // Resume full recognition on this same frame, without matching the crest twice.
             crestChecked = true;
         }
-        seekMap |= readingPin || position?.InMap == true;
-        acceptTeleport |= readingPin || position?.AwaitingDetail == true;
+        bool seekMap = readingPin || position?.InMap == true;
+        bool acceptTeleport = readingPin || position?.AwaitingDetail == true;
         string? target = worldLevel ? "ap.worldLevel" : homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
-            readingPin ? TeleportRead.Marker : position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
-            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard, farm: _fight, stationaryProbe: stationaryProbe).ConfigureAwait(false);
+            readingPin ? TeleportRead.Marker : position?.ReadDetail ?? TeleportRead.None,
+            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard, farm: _fight, stationaryProbe: stationaryProbe, readEgg: readEgg).ConfigureAwait(false);
         if (millLocal && scene is { Page: "ap.mill", Overlay: null }) MinimumSettleMs = 330;
         CurrentMap = null;
         bool inTransit = position?.InTransit == true;
@@ -536,7 +520,8 @@ public sealed partial class GameSession : IDisposable
             if (previous == null && delay.FeedbackMs is int feedback)
                 run.Log.Add("nav.cloudDelay", $"feedbackMs={feedback} confidence={delay.Confidence}");
         }
-        if (_block != (scene.Overlay ?? scene.Page) || scene.InCombat) _block = null;
+        if (_pageRecovery.Block is { } block && (block != (scene.Overlay ?? scene.Page) || scene.InCombat))
+            _pageRecovery.ClearBlock();
         run.Update(run.Live with { Page = scene.Page, Overlay = scene.Overlay ?? "",
             PageCapture = frame.CaptureId, PageMs = frame.CapturedMs, PageSource = frame.Source,
             HeadingDeg = scene.HeadingDeg, CameraDeg = scene.CameraDeg,
@@ -629,7 +614,7 @@ public sealed partial class GameSession : IDisposable
             _recovering = false;
             run.Log.Add("session.reacquire");
         }
-        bool hatchResult = pendingHatchResult && scene.Hits.ContainsKey("resultClose") && scene.Hits.ContainsKey("resultTools");
+        bool hatchResult = pendingHatchResult && scene.HatchResult;
         if (insideHatch && HomeSchedule.WaitForNest(scene.Page, scene.Overlay, scene.Transition, hatchResult))
         {
             if (run.Live.Status != "hatch.recheck")
@@ -662,7 +647,7 @@ public sealed partial class GameSession : IDisposable
         }
         // A temporary OCR miss must not invalidate an in-flight submission or trigger Escape.
         if (identifyingBuilding && scene is { Page: "ap.unknown", Overlay: null } && !scene.Hits.ContainsKey("danger")) return scene;
-        if ((homeTarget == "ap.smelt" && insideProduction || insideMill) && MillView.ShouldWait(scene.Page, scene.Overlay, awaitingReward))
+        if ((homeTarget == "ap.smelt" && insideProduction || insideMill) && HomeSchedule.WaitForProduction(scene.Page, scene.Overlay, awaitingReward))
         {
             if (insideMill && run.Live.Status != "mill.recheck")
                 run.Log.Add("mill.view", $"{scene.Page} / {scene.Overlay ?? "-"} / {string.Join(',', scene.Hits.Keys.Take(12))}");
@@ -691,51 +676,45 @@ public sealed partial class GameSession : IDisposable
             Obstruction(scene, run, frame, briefUnknown);
             return null;
         }
-        _block = null;
+        _pageRecovery.ClearBlock();
         _disengaged = false;
-        _escapeStep = 0;
-        _obscuredAt = 0;
         return scene;
     }
+
+    public static string UnknownReason(Frame frame) => PageRecovery.Black(frame) ? "session.waitBlack" : "session.waitPage";
 
     private void Obstruction(Scene scene, RunContext run, Frame frame, bool briefUnknown)
     {
         string top = scene.Overlay ?? scene.Page;
         bool unknown = scene is { Page: "ap.unknown", Overlay: null } && !scene.Hits.ContainsKey("danger");
-        bool black = unknown && PageRecovery.Black(frame);
-        Interrupt(run, black ? "session.waitBlack" : unknown ? "session.waitPage" : "session.obscured",
-            frozen: briefUnknown && !black);
-        if (_block != top)
-        {
-            if (_fight) run.Log.Add("session.obscured", $"{scene.Page}/{top}");
-            _block = top;
-            _obscuredAt = run.NowMs;
-            _lastBlackAt = 0;
-            _escapeStep = 0;
-        }
+        string reason = unknown ? UnknownReason(frame) : "session.obscured";
+        bool black = reason == "session.waitBlack";
+        Interrupt(run, reason, frozen: briefUnknown && !black);
+        var recovery = _pageRecovery;
+        if (recovery.BeginBlock(top, run.NowMs) && _fight) run.Log.Add("session.obscured", $"{scene.Page}/{top}");
         // Dangerous prompts never share the generic confirmation or blank-area action.
         bool danger = top == "ap.cost" || scene.Hits.ContainsKey("danger");
         if (danger)
         {
             run.Status("session.protected");
-            if (_escapeStep == 0 && Click(run, scene, "close", 750)) _escapeStep++;
+            if (recovery.EscapeStep == 0 && Click(run, scene, "close", 750)) recovery.EscapeStep++;
             return;
         }
         if (top == "ap.reconnect" && scene.Hits.ContainsKey("reconnect"))
         {
-            if (_escapeStep >= 4)
+            if (recovery.EscapeStep >= 4)
             {
                 BlockedReason = "session.reconnectFailed";
                 return;
             }
             run.Status("session.reconnecting");
-            if (Click(run, scene, "reconnect", 4000)) _escapeStep++;
+            if (Click(run, scene, "reconnect", 4000)) recovery.EscapeStep++;
             return;
         }
-        long elapsed = run.NowMs - _obscuredAt;
+        long elapsed = run.NowMs - recovery.BlockedAt;
         if (black)
         {
-            _lastBlackAt = run.NowMs;
+            recovery.LastBlackAt = run.NowMs;
             if (elapsed >= 20000)
             {
                 BlockedReason = "session.blackTimeout";
@@ -744,11 +723,11 @@ public sealed partial class GameSession : IDisposable
             else _waitUntil = run.NowMs + 180;
             return;
         }
-        if (unknown && _lastBlackAt != 0 && run.NowMs - _lastBlackAt < 1200 && elapsed < 20000) return;
+        if (unknown && recovery.LastBlackAt != 0 && run.NowMs - recovery.LastBlackAt < 1200 && elapsed < 20000) return;
         if (elapsed < (unknown ? 5000 : 700)) return;
-        while (_escapeStep < 3)
+        while (recovery.EscapeStep < 3)
         {
-            switch (_escapeStep++)
+            switch (recovery.EscapeStep++)
             {
                 case 0:
                     if (Click(run, scene, "close", 600)) return;

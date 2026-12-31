@@ -1,0 +1,15 @@
+{
+  "id": "example.codex-list",
+  "version": "1.0.0",
+  "title": "图鉴补缺清单",
+  "description": "按持有、技能目标、星结和变种筛选，点击卡片可单独关注。",
+  "author": "APAP Example",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "locale": "zh-CN",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "files": {
+    "plugin.json": "fc63146895fd84cd67c20dba16483e1e8cde6255ee35836a8c27bfba664c42ab"
+  }
+}

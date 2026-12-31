@@ -19,6 +19,18 @@ public sealed partial class RunJournal
         return maps;
     }
 
+    /// <summary>Attempts whose id lies in (after, through], oldest first.</summary>
+    public List<(long Batch, int Slot, string MapId, string Status, DateTimeOffset Started)> RunsBetween(string plugin, long after, long through)
+    {
+        using var db = Open();
+        using var cmd = Query(db, "SELECT batch,slot,map_id,status,started FROM runs WHERE plugin=$0 AND id>$1 AND id<=$2 ORDER BY id",
+            plugin, after, through);
+        using var rows = cmd.ExecuteReader();
+        var runs = new List<(long, int, string, string, DateTimeOffset)>();
+        while (rows.Read()) runs.Add((rows.GetInt64(0), rows.GetInt32(1), rows.GetString(2), rows.GetString(3), Local(rows.GetInt64(4))));
+        return runs;
+    }
+
     // Preserve both original observations. Reviewing the hint or rejecting its
     // anchor makes the hint visible again. Removing either run cascades the link.
     public async Task MatchDiscoveriesAsync(IReadOnlyDictionary<long, long> matches,

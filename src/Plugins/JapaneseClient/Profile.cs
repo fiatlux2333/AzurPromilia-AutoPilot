@@ -17,6 +17,7 @@ public static partial class JapaneseClient
     public static Settings Defaults(Settings current) => current with
     {
         GameLocale = Locale, OcrEngine = "onnx", GameExe = "", LauncherExe = "", AutoRestart = false,
+        AutoStartGame = false, RestartFrozenGame = false,
         Device = current.Device with { ProcessName = "AzurPromiliaJP", WindowId = 0 }
     };
 }

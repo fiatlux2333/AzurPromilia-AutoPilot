@@ -33,19 +33,6 @@ static IEnumerable<string> Inputs(string input)
     else yield return input;
 }
 
-// A photograph is never attached to a live window, input endpoint, replay clock or task.
-static Frame Photograph(string file)
-{
-    using var image = Cv2.ImDecode(File.ReadAllBytes(file), ImreadModes.Color);
-    if (image.Empty()) throw new InvalidDataException("vision.image");
-    int stride = image.Width * 4;
-    var bytes = new byte[stride * image.Height];
-    using var target = Mat.FromPixelData(image.Height, image.Width, MatType.CV_8UC4, bytes);
-    Cv2.CvtColor(image, target, ColorConversionCodes.BGR2BGRA);
-    return new Frame(0, 0, 0, image.Width, image.Height, stride, bytes,
-        new PixelRect(0, 0, image.Width, image.Height), CaptureMode.Auto, pooled: false);
-}
-
 static void Emit(object value) => Console.WriteLine(JsonSerializer.Serialize(value, JsonSerializerOptions.Web));
 
 static bool IsDataError(Exception exception) => exception is IOException or InvalidDataException or
@@ -113,7 +100,7 @@ static async Task<int> Inspect(string[] args)
         string file = Path.GetFileName(path);
         try
         {
-            using var frame = Photograph(path);
+            using var frame = GameVision.Photograph(File.ReadAllBytes(path));
             if (args.Contains("--read-crop") && sensor != null)
             {
                 var words = await sensor.ReadHudText(frame, frame.Content, locale, CancellationToken.None);

@@ -65,6 +65,7 @@ $required = $levelAssets + $codexAssets + $flightRoutes + $terrain + @($profiles
     'content/ui/engine-zh.json', 'content/ui/zh-CN.json', 'content/games/azur-promilia/navigation.json',
     'content/games/azur-promilia/visual/common/screens.json', $discoveryProfile,
     'content/games/azur-promilia/visual/zh-CN/screens.json',
+    'content/games/azur-promilia/visual/zh-CN/launcher.json',
     'content/games/azur-promilia/visual/zh-CN/seed-shop.json', 'content/games/azur-promilia/visual/zh-CN/seed-store.json',
     'content/games/azur-promilia/visual/zh-CN/start-journey.png',
     'content/games/azur-promilia/visual/ja-JP/daily-chests.json',

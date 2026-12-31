@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "capabilities": [
+    "state.write"
+  ],
+  "view": {
+    "source": "draft",
+    "groups": [
+      "一号工坊",
+      "二号工坊",
+      "三号工坊"
+    ],
+    "slots": 4,
+    "choices": [
+      "配方甲",
+      "配方乙",
+      "配方丙"
+    ]
+  }
+}

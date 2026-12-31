@@ -10,6 +10,7 @@ internal sealed partial class Workbench
     internal void RecordSession(string detail, bool failure = false) => _log.Add("session.event", detail, failure);
     internal void RecordExit(string source) => _log.Add("session.stop." + source, "Worker.shutdown");
     internal (string Game, string Launcher) SessionPaths => (_settings.GameExe, _settings.LauncherExe);
+    internal Func<CancellationToken, Task>? PrepareMainDesktop { get; set; }
     internal bool IsolatePads => _settings.SessionPads;
     private int _loginPending = 1;
     private bool _interactive;
@@ -113,6 +114,8 @@ internal sealed partial class Workbench
             if (_interactive) return;
             if (_closed) throw new DataError("session.guard.busy");
             _intent++; // Also invalidate a start still resolving its resources.
+            _codexStop?.Cancel();
+            _communityStop?.Cancel();
             _engine.Pause();
             _interactive = true;
         }
@@ -182,10 +185,58 @@ internal sealed partial class SessionRpc
     {
         var token = lifetime.Token;
         using var output = new SemaphoreSlim(1, 1);
+        int epoch = 0, completedEpoch = 0;
+        // Only the controller can gracefully close windows on its own desktop.
+        long sequence = 0;
+        var clientChecks = new System.Collections.Concurrent.ConcurrentDictionary<long, TaskCompletionSource<string?>>();
+        w.PrepareMainDesktop = async pulse =>
+        {
+            long id = Interlocked.Decrement(ref sequence);
+            var done = clientChecks[id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task Notify(string type)
+            {
+                var paths = w.SessionPaths;
+                byte[] data = type == "closeClients" ? JsonSerializer.SerializeToUtf8Bytes(
+                    new DesktopClients(paths.Game, paths.Launcher, Volatile.Read(ref completedEpoch), Environment.TickCount64 + 30000)) : [];
+                await output.WaitAsync(token);
+                try
+                {
+                    if (data.Length > 0) pulse.ThrowIfCancellationRequested();
+                    await Write(pipe, new Header(id, data.Length, type, null), token);
+                    if (data.Length > 0) await pipe.WriteAsync(data, token);
+                }
+                catch (OperationCanceledException) when (pulse.IsCancellationRequested) { throw; }
+                catch { lifetime.Cancel(); throw; }
+                finally { output.Release(); }
+            }
+            try
+            {
+                pulse.ThrowIfCancellationRequested();
+                await Notify("closeClients");
+                string? error;
+                try { error = await done.Task.WaitAsync(TimeSpan.FromSeconds(30), pulse); }
+                catch (OperationCanceledException) when (pulse.IsCancellationRequested && !token.IsCancellationRequested)
+                {
+                    await Notify("cancelClose");
+                    error = await done.Task.WaitAsync(TimeSpan.FromSeconds(2), token);
+                    if (error != null) throw;
+                }
+                if (error != null) throw new DataError(error);
+            }
+            catch (TimeoutException)
+            {
+                if (!token.IsCancellationRequested) await Notify("cancelClose");
+                pulse.ThrowIfCancellationRequested();
+                throw new DataError("session.closeFailed");
+            }
+            finally
+            {
+                clientChecks.TryRemove(id, out _);
+            }
+        };
         using var acknowledgements = new SemaphoreSlim(1, 1);
         using var images = new SemaphoreSlim(2, 2);
         var admission = new Lock();
-        int epoch = 0, completedEpoch = 0;
         bool Stale(Request r) => r.Epoch != Volatile.Read(ref epoch) || r.Epoch != completedEpoch || Environment.TickCount64 >= r.Until;
         using var onLoss = token.Register(w.ReleaseSessionInput);
 
@@ -285,6 +336,10 @@ internal sealed partial class SessionRpc
                 if (rejection != null || Environment.TickCount64 >= r.Until) throw new DataError(rejection ?? "error.cancelled");
                 switch (r.Op)
                 {
+                    case "clientsClosed":
+                        if (clientChecks.TryGetValue(value.GetProperty("id").GetInt64(), out var check))
+                            check.TrySetResult(value.GetProperty("error").GetString());
+                        break;
                     case "sessionLog":
                         w.RecordSession(value.GetProperty("detail").GetString()!, value.GetProperty("failure").GetBoolean());
                         break;
@@ -380,7 +435,7 @@ internal sealed partial class SessionRpc
                     string command = request.Op == "invoke" ? request.Value.GetProperty("command").GetString()! : request.Op;
                     lock (admission)
                     {
-                        if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "resume" &&
+                        if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "communityRun" or "resume" &&
                             Stale(request)) rejection = "error.cancelled";
                         else if (command is "feedbackMark" or "stop") rejection = "error.cancelled";
                         else try { intent = w.ReceiveControl(command); }

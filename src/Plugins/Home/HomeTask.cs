@@ -5,7 +5,7 @@ using Apap.Games.AzurPromilia.Vision;
 namespace Apap.Plugins.Home;
 
 public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule schedule, HomeBuildings buildings,
-    Action<int, DateTimeOffset, bool> armVisit) : IActivity
+    Action<int, DateTimeOffset, bool> armVisit, string returnPage) : IActivity
 {
     public static bool Accepts(Job job) => string.IsNullOrEmpty(job.RouteId) && !job.Resume &&
         MillOrder.ValidMode(job) &&
@@ -30,6 +30,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
     private bool _monitoring;
     private long _nextBasketProbe;
     private bool _refreshRetry;
+    private int _retriedOrder = -1;
     private string? _originalQuality;
     private int _qualityClicks;
     private bool _probeMinimum, _probeTail, _tailBatch;
@@ -39,6 +40,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
     private int _expected, _lastFree = -1;
     private long _lastObservation = -1;
     private string? _lastBottom;
+    private HomeBuildings.Jump _jump;
     private int _topAttempts;
     private long _deadline;
     private bool _partial;
@@ -64,7 +66,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         // Re-read the slots before selecting again. Never replay a pending submission or card confirmation.
         if (_phase is Phase.Select or Phase.Quality or Phase.Quantity or Phase.Inspect or Phase.Measure)
         {
-            _egg = 0;
+            if (_hatch && _pass == NestPass.Fill) ResumeEggList();
             _phase = Phase.Enter;
         }
     }
@@ -103,7 +105,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             }
             Next(Phase.Enter, run, 30000);
         }
-        if (_phase == Phase.RefreshQuality && run.NowMs > _deadline && job.MillUntilEmpty && !_refreshRetry)
+        if (_phase == Phase.RefreshQuality && run.NowMs > _deadline && !_refreshRetry)
         {
             _refreshRetry = true;
             _order.ResetEvidence();
@@ -112,9 +114,24 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         }
         if (run.NowMs > _deadline)
         {
-            if (_phase == Phase.RefreshQuality)
-                return run.Unavailable("mill.refreshFailed");
+            if (_hatch && _phase == Phase.Select) return SkipEgg(run, false);
+            if (_hatch && _pass == NestPass.Fill && _phase == Phase.Inspect)
+                return Finish(run, "hatch.scrollFailed");
             if (_phase == Phase.Measure) return SavePlan(run);
+            if (_hatch && _phase is Phase.Enter or Phase.Inspect or Phase.SettleQueue)
+                return Finish(run, "home.timeout");
+            if (_phase == Phase.RefreshQuality)
+                return StopMill(run, "mill.refreshFailed");
+            if (!_hatch && _phase == Phase.Enter && _retriedOrder == _order.Completed)
+                return StopMill(run, "mill.findTimeout");
+            if (!_hatch && _retriedOrder != _order.Completed && _phase is Phase.Select or Phase.Quality or Phase.Quantity)
+            {
+                _retriedOrder = _order.Completed;
+                Recheck();
+                Next(Phase.Enter, run);
+                run.Status("mill.recheck");
+                return StepResult.Continue;
+            }
             if (!_hatch && _phase is Phase.Inspect or Phase.Select or Phase.Quality or Phase.Quantity)
                 return StopMill(run, _phase switch
                 {
@@ -131,6 +148,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         }
         var scene = await game.ObserveAsync(frame, run, cancel, awaitingReward: !_hatch && _phase == Phase.Result,
             homeTarget: Label, pendingCard: _phase == Phase.Card, pendingHatchResult: _hatch && _phase == Phase.Result,
+            readEgg: _hatch && (_phase == Phase.Select || _phase == Phase.Card && _retryAt != 0 && run.NowMs >= _retryAt),
             insideMill: !_hatch && _phase is not (Phase.Search or Phase.Return or Phase.Leave),
             insideHatch: _hatch && _phase is not (Phase.Search or Phase.Return or Phase.Leave),
             millLocal: job.MillUntilEmpty && ((_deadline - run.NowMs > 6000 && _phase is Phase.Enter or Phase.Inspect or Phase.Select or Phase.Quality or Phase.Quantity) ||
@@ -161,15 +179,16 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         if (!_hatch && !job.MillUntilEmpty && job.Building == 0 && _phase == Phase.Search && scene.Page == Label && scene.Overlay == null) Next(Phase.Enter, run);
         if (_phase == Phase.Return)
         {
-            var back = game.Navigation.Go(game, scene, "ap.world", run);
+            var back = game.Navigation.Go(game, scene, returnPage, run);
             if (back == NavigationState.Waiting) return StepResult.Continue;
             if (_buildings == 0) return run.Unavailable("home.missing");
-            if (back == NavigationState.Unavailable && !_partial) run.Fail("nav.unavailable");
-            if (_hatch && back == NavigationState.Ready && _measuredPlans.Count == _buildings &&
-                (_targets == null ? _scanComplete : _buildings == _targets.Length))
+            if (back == NavigationState.Unavailable) return run.Unavailable("nav.unavailable");
+            if (_hatch && _pass == NestPass.Final && _measuredPlans.Count > 0)
             {
-                PublishPlans();
-                if ((job.AutoVisit ? HomeSchedule.NextCompletion(Plans) : Plans.MinBy(p => p.Visit)) is { } next)
+                if (!_partial && job.Building == 0 && (_targets == null || _surveyTargets))
+                    schedule.Index = schedule.Index with { Scanned = DateTimeOffset.UtcNow, Nests = _measuredPlans.Values.OrderBy(p => p.Number).ToArray() };
+                var plans = _partial ? _measuredPlans.Values.ToArray() : Plans;
+                if ((job.AutoVisit ? HomeSchedule.NextCompletion(plans) : plans.MinBy(p => p.Visit)) is { } next)
                 {
                     var visit = job.AutoVisit ? next.Ends ?? next.Visit : next.Visit;
                     run.Submit(HomeHub.Spec, OutputField.Visit, visit);
@@ -180,11 +199,10 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                         run.Submit(HomeHub.Spec, OutputField.Remaining, Math.Max(0, (int)Math.Ceiling((end - DateTimeOffset.UtcNow).TotalSeconds)));
                     }
                 }
-                if (job.Loop && Plans.Length > 0) return Sleep(run);
+                if (job.Loop && !_partial) return Sleep(run);
             }
             if (_partial) run.Warn("home.partial");
-            if (back == NavigationState.Unavailable) run.Warn("nav.unavailable");
-            return _partial || back == NavigationState.Unavailable ? StepResult.Partial : StepResult.Done;
+            return _partial ? StepResult.Partial : StepResult.Done;
         }
         if (_phase is Phase.Search or Phase.Leave)
         {
@@ -212,7 +230,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             _retryAt = 0;
             return StepResult.Continue;
         }
-        if (_phase == Phase.Result && (_hatch ? Has("resultTools") && Has("resultClose") : scene.Overlay == "ap.settlement"))
+        if (_phase == Phase.Result && (_hatch ? scene.HatchResult : scene.Overlay == "ap.settlement"))
         {
             string close = _hatch ? "resultClose" : "dismiss";
             _lastFree = -1;
@@ -231,20 +249,23 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             return StepResult.Continue;
         }
         _entry = null;
-        int free = Enumerable.Range(0, 4).Count(i => Has("idleSlot" + i));
-        int amount = !_hatch ? Seconds(scene, "amount.") : 0;
+        int free = scene.HomeFreeSlots;
+        int amount = !_hatch && _phase is Phase.Select or Phase.Quality or Phase.Quantity or Phase.Verify
+            ? scene.HomeAmount() : 0;
         string? quality = Has("qualityLow") == Has("qualityHigh") ? null : Has("qualityLow") ? "qualityLow" : "qualityHigh";
         bool SelectedRecipe() => Has("selectedRecipe" + Recipe) &&
             !Enumerable.Range(0, 7).Any(i => i != Recipe && (Has("product" + i) || Has("selectedRecipe" + i)));
+        string? detail = _hatch && _phase is Phase.Select or Phase.Card
+            ? scene.Hits.Keys.FirstOrDefault(k => k.StartsWith("eggDetail.", StringComparison.Ordinal)) : null;
         bool SelectedEgg() => Has("egg" + _egg) && Has("selectedEgg" + _egg) &&
-            !Has("activeEgg" + _egg) && !Has("waitingEgg" + _egg) && Has("duration") && Has("incubate");
+            !Has("activeEgg" + _egg) && !Has("waitingEgg" + _egg) && Has("duration") && Has("incubate") &&
+            Has("eggAllowed") && !Has("eggProtected") && detail != null && OnEggPage(scene);
         bool StableBatch()
         {
-            _sample = (_hatch ? _egg : Recipe, amount, quality);
+            _sample = (_hatch ? _egg : Recipe, amount, _hatch ? detail : quality);
             return previous == _sample;
         }
-        // Idle slots form a suffix. Never interpret a missing middle label as a successful submission.
-        if (Enumerable.Range(4 - free, free).Any(i => !Has("idleSlot" + i)))
+        if (free < 0)
         {
             _lastFree = -1;
             return StepResult.Continue;
@@ -261,13 +282,13 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         if (_phase is Phase.Verify or Phase.Card or Phase.Result)
         {
             bool collecting = _phase == Phase.Result;
-            if (free != _idle || !collecting && Has("readySlot")) _retryAt = 0;
+            if (free != _idle || !collecting && !_hatch && Has("readySlot")) _retryAt = 0;
             if (collecting && !_closing && free == _idle && Has("readySlot" + _basket))
                 Retry("basket" + _basket, _hatch ? 5000 : 2000);
             // Only retry the start button on two fresh matching views. Card confirmation is one-shot.
             if (!collecting && _retryAt != 0 && run.NowMs >= _retryAt)
             {
-                if (_phase == Phase.Card && SelectedEgg() && StableBatch())
+                if (_phase == Phase.Card && detail == _submittedEgg && SelectedEgg() && StableBatch())
                     Retry("incubate");
                 if (!_hatch && amount == _expected && quality != null && quality == _originalQuality &&
                     SelectedRecipe() && Has("product" + Recipe) && !Has("dimmed" + Recipe) &&
@@ -278,12 +299,22 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             {
                 if (free <= _idle || _hatch && free != _idle + 1) return StepResult.Continue;
                 _claims++;
-                if (!_hatch) run.Stage("home.collected");
+                if (!_hatch)
+                {
+                    _queue.Collected();
+                    run.Stage("home.collected");
+                }
             }
             else if (free != _idle - 1) return StepResult.Continue;
-            else if (!_hatch)
+            else if (_hatch)
             {
-                _queue.Add(_pendingBatch!);
+                _submits++;
+                ResumeEggList();
+            }
+            else
+            {
+                _retriedOrder = -1;
+                _queue.Add(_pendingBatch!.BatchSeconds(), DateTimeOffset.UtcNow);
                 _pendingBatch = null;
                 _submits++;
                 _probeMinimum = _tailBatch = false;
@@ -297,7 +328,6 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                     return StepResult.Continue;
                 }
             }
-            _egg = 0;
             Next(Phase.Inspect, run);
         }
         if (_phase == Phase.RefreshQuality)
@@ -329,11 +359,11 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         {
             if (!_hatch && _number > 0 && _scrolls > 0)
                 schedule.Index = schedule.Index with { Mill = _number, MillScroll = _scrolls - 1, MillChecked = DateTimeOffset.UtcNow };
-            if (_hatch && _targets != null && Plans.FirstOrDefault(p => p.Number == _number) is { } plan)
+            if (_hatch && _pass == NestPass.Collect && _targets != null && Plans.FirstOrDefault(p => p.Number == _number) is { } plan)
             {
                 int done = Enumerable.Range(0, 4).Count(i => Has("readySlot" + i));
-                if (!HomeSchedule.Matches(plan, 4 - free, done, Seconds(scene, "clock" + done + "."), DateTimeOffset.UtcNow))
-                    return job.Building > 0 ? run.Unavailable("home.incompleteScan", $"NO.{_number}") : Rescan(run, true);
+                if (!HomeSchedule.Matches(plan, 4 - free, done, scene.QueueSeconds(done), DateTimeOffset.UtcNow))
+                    return job.Building > 0 || _partial ? Finish(run, "home.incompleteScan") : Rescan(run, true);
             }
             Next(Phase.Inspect, run);
         }
@@ -341,6 +371,11 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         {
             if (free != _idle || Has("readySlot")) return RecheckNest(run);
             if (run.NowMs < _settleUntil) return StepResult.Continue;
+            if (free < 4 && !Has("eggTop") && run.NowMs < _deadline - 2000 && scene.Hits.TryGetValue("eggGrid", out var grid))
+            {
+                game.Act(run, scene, new(InputKind.Scroll, From: grid.Center, Value: 2400), 1000);
+                return StepResult.Continue;
+            }
             return StartMeasurement(scene, run, free);
         }
         if (_phase == Phase.Measure) return Measure(scene, run, free);
@@ -351,6 +386,8 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             if (_monitoring && free == _idle && !Has("readySlot")) return WaitForProduction(run);
             _monitoring = false;
             _idle = free;
+            if (_hatch && _pass == NestPass.Fill)
+                return free == 0 || _submits >= 4 ? Finish(run) : InspectEggs(scene, run);
             if (Has("readySlot"))
             {
                 if (!job.MillUntilEmpty && _claims >= 4) return Finish(run, "home.claimPending");
@@ -364,37 +401,27 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                     _retryAt = run.NowMs + (_hatch ? 6500 : 3500);
                     return StepResult.Continue;
                 }
+                return StepResult.Continue;
             }
-            if (!_hatch)
+            if (_hatch) return _pass == NestPass.Collect ? Finish(run) : SettleQueue(run);
+            if (_queue.NeedsReading) _queue.Observe(free, scene.QueueSeconds(), DateTimeOffset.UtcNow);
+            if (job.MillUntilEmpty && (free == 0 || _order.Current == null))
             {
-                _queue.Observe(scene, free);
-                if (job.MillUntilEmpty && (free == 0 || _order.Current == null))
-                {
-                    armVisit(_number, _queue.End, _queue.Estimated);
-                    return Finish(run);
-                }
+                armVisit(_number, _queue.End, _queue.Estimated);
+                return Finish(run);
             }
-            if (!_hatch && _order.Current == null)
+            if (_order.Current == null)
                 return job.Loop && free < 4 ? WaitForProduction(run) : Finish(run);
-            if (!_hatch && CheckGray(scene, run)) return StepResult.Continue;
-            if (!_hatch && job.Loop && (free == 0 || _submits >= 4)) return WaitForProduction(run);
-            if (free == 0 || !job.MillUntilEmpty && _submits >= 4) return _hatch ? SettleQueue(run) : Finish(run);
-            if (_hatch)
-            {
-                while (_egg < 25 && !Has("egg" + _egg)) _egg++;
-                if (_egg == 25) return SettleQueue(run);
-                if (!game.Click(run, scene, "egg" + _egg, 600)) return StepResult.Continue;
-            }
-            else
-            {
-                if (!game.Click(run, scene, "recipe" + Recipe, 600)) return StepResult.Continue;
-                _probeMinimum = _tailBatch = false;
-                _shortageFrame = null;
-            }
+            if (CheckGray(scene, run)) return StepResult.Continue;
+            if (job.Loop && (free == 0 || _submits >= 4)) return WaitForProduction(run);
+            if (free == 0 || !job.MillUntilEmpty && _submits >= 4) return Finish(run);
+            if (!game.Click(run, scene, "recipe" + Recipe, 600)) return StepResult.Continue;
+            _probeMinimum = _tailBatch = false;
+            _shortageFrame = null;
             Next(Phase.Select, run);
             return StepResult.Continue;
         }
-        if (free != _idle || Has("readySlot"))
+        if (free != _idle || !_hatch && Has("readySlot"))
         {
             if (_hatch) return RecheckNest(run);
             Next(Phase.Enter, run);
@@ -402,18 +429,24 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         }
         if (_hatch)
         {
-            if (Has("activeEgg" + _egg) || Has("waitingEgg" + _egg))
+            bool queued = Has("activeEgg" + _egg) || Has("waitingEgg" + _egg);
+            bool selected = Has("selectedEgg" + _egg) && OnEggPage(scene);
+            // The highlight can move before the detail panel finishes fading in.
+            if (!selected) _selectedSince = 0;
+            else if (_selectedSince == 0) _selectedSince = run.NowMs;
+            bool settled = selected && run.NowMs - _selectedSince >= 600;
+            bool protect = settled && Has("eggProtected");
+            var decision = EggSelection.Choose(queued, selected, protect, settled && SelectedEgg() && StableBatch(),
+                _retryAt != 0 && run.NowMs >= _retryAt, run.NowMs >= _deadline - 4000);
+            switch (decision)
             {
-                _egg++;
-                Next(Phase.Inspect, run);
-                return StepResult.Continue;
+                case EggSelection.Decision.Skip: return SkipEgg(run, queued || protect);
+                case EggSelection.Decision.Retry:
+                    if (OnEggPage(scene)) Retry("egg" + _egg);
+                    return StepResult.Continue;
+                case EggSelection.Decision.Start: break;
+                default: return StepResult.Continue;
             }
-            if (!Has("selectedEgg" + _egg))
-            {
-                Retry("egg" + _egg);
-                return StepResult.Continue;
-            }
-            if (!SelectedEgg() || !StableBatch()) return StepResult.Continue;
         }
         else
         {
@@ -507,7 +540,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             if (!Has("produce") || !StableBatch()) return StepResult.Continue;
         }
         if (!game.Click(run, scene, _hatch ? "incubate" : "produce", 900)) return StepResult.Continue;
-        if (_hatch) _submits++;
+        if (_hatch) _submittedEgg = detail;
         else
         {
             _pendingBatch = scene;
@@ -525,7 +558,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         {
             _probeMinimum = false;
             _tailBatch = true;
-            _expected = Seconds(scene, "amount.");
+            _expected = scene.HomeAmount();
             Next(Phase.Quantity, run);
         }
         return StepResult.Continue;
@@ -552,7 +585,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
 
     private StepResult WaitForProduction(RunContext run)
     {
-        _claims = _submits = 0;
+        _claims = _submits = _nestRechecks = 0;
         _monitoring = job.IntervalSec == 0 && _idle < 4;
         _nextBasketProbe = run.NowMs + 400;
         run.Status(job.MillUntilEmpty && _order.Current == null ? "mill.draining" : "mill.monitor");
@@ -576,12 +609,12 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         string cell = "cell." + target;
         if (target > 0 && _scrolls == 1 && !scene.Hits.ContainsKey(cell) && !scene.Hits.ContainsKey(job.Plugin + "." + target))
         {
-            int steps = _surveyTargets ? buildings.Scroll(job.Plugin, target) :
-                _hatch ? Plans.First(p => p.Number == target).Scroll : schedule.Index.MillScroll;
-            if (steps > 0)
+            int steps = _hatch && _pass != NestPass.Collect ? _nests[target].Scroll :
+                _surveyTargets ? buildings.Scroll(job.Plugin, target) :
+                _hatch ? Plans.FirstOrDefault(p => p.Number == target)?.Scroll ?? 0 : schedule.Index.MillScroll;
+            if (_jump.Start(game, scene, run, target, steps))
             {
                 _scrolls += steps;
-                game.Act(run, scene, new(InputKind.Scroll, From: scene.Hits["buildingList"].Center, Value: -240 * steps), 1200);
                 return StepResult.Continue;
             }
         }
@@ -590,10 +623,11 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         {
             if (group.Any(h => _visited.Contains(h.Key))) continue;
             _number = group.Select(h => int.TryParse(h.Key[(h.Key.IndexOf('.') + 1)..], out int n) ? n : 0).FirstOrDefault(n => n > 0);
-            if (_number == 0 && (job.AutoVisit || job.MillUntilEmpty)) continue;
+            if (_number == 0 && (_hatch || job.MillUntilEmpty)) continue;
             if (target > 0 && target != _number) continue;
             if (!game.Click(run, scene, group.First().Key, 1000)) return StepResult.Continue;
             _entry = group.First().Key;
+            _jump.Found(buildings, schedule, job.Plugin, _number, _scrolls - 1);
             _visited.Add(job.Plugin + "." + _number);
             foreach (var hit in group) if (hit.Key != cell) _visited.Add(hit.Key);
             if (_hatch) run.Stage("hatch.enter", $"NO.{_number}");
@@ -602,9 +636,24 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         }
         _scanComplete = HomeBuildings.ReachedEnd(ref _lastBottom, HomeBuildings.Bottom(scene),
             game.BuildingRowMoved || scene.Hits.ContainsKey("shortRow"));
+        if (_jump.Retry(game, scene, run, _scanComplete || _scrolls >= 36, ref _scrolls, ref _lastBottom))
+        {
+            _scanComplete = false;
+            return StepResult.Continue;
+        }
         if (_scanComplete || _scrolls >= 36)
         {
-            if (target > 0 && job.Building == 0) return Rescan(run, false);
+            if (target > 0 && job.Building == 0 && (!_hatch || _pass == NestPass.Collect && _buildings == 0)) return Rescan(run, false);
+            if (_hatch && target > 0)
+            {
+                _number = target;
+                return Finish(run, "home.incompleteScan");
+            }
+            if (_hatch && _pass == NestPass.Collect && _scanComplete && target == 0 && _nests.Count > 0)
+            {
+                NextNestPass(run, false);
+                return StepResult.Continue;
+            }
             if (!_scanComplete || target > 0)
             {
                 run.Fail("home.incompleteScan");
@@ -623,15 +672,24 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
     {
         if (reason != null)
         {
-            run.Fail(reason);
+            run.Fail(reason, $"NO.{_number} / {_phase}");
             _partial = true;
+            if (job.MillUntilEmpty && _queue.End > DateTimeOffset.UtcNow) armVisit(_number, _queue.End, _queue.Estimated);
         }
-        _claims = _submits = _egg = 0;
+        _entry = null;
+        _jump = default;
+        // A failed initial claim must not be tried again in the final pass.
+        if (_hatch && _pass == NestPass.Collect && reason == null) _nests[_number] = (_idle, _scrolls - 1);
+        _claims = _submits = _nestRechecks = 0;
+        if (_hatch && _pass == NestPass.Fill) ResumeEggList();
         run.Update(run.Live with { GoalIndex = ++_buildings, Status = reason ?? (job.MillUntilEmpty ? "mill.finished" : "home.checked") });
         _lastBottom = null;
         if (_targets != null) _scrolls = 0;
         if (_buildings == Count || _surveyTargets && _buildings == _targets?.Length) _scanComplete = true;
-        Next(_buildings >= (_targets?.Length ?? Count) ? Phase.Return : Phase.Leave, run, 30000);
+        bool last = _buildings >= (_targets?.Length ?? Count);
+        if (_hatch && _pass != NestPass.Final && _nests.Count > 0 && (last || _eggsExhausted))
+            NextNestPass(run, reason == null || _eggsExhausted);
+        else Next(last ? Phase.Return : Phase.Leave, run, 30000);
         return StepResult.Continue;
     }
 

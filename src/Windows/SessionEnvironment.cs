@@ -49,8 +49,14 @@ public static class SessionEnvironment
         bool child = Read(ChildEnabled);
         bool term = Read(() => Running(Term)), schedule = Read(() => Running(Schedule));
         bool gpu = Read(() => Value(Policy, Gpu) is 1);
-        bool host = Read(ValidHost), runtime = Read(DesktopRuntime);
-        bool location = !host || Read(() => SessionLocation.Allowed(AppContext.BaseDirectory));
+        string? hostPath = null;
+        bool host = Read(() =>
+        {
+            hostPath = RuntimeDirectory.LocateHost(AppContext.BaseDirectory);
+            return ValidHost(hostPath);
+        });
+        bool runtime = hostPath != null && Read(() => DesktopRuntime(Path.GetDirectoryName(hostPath)!));
+        bool location = !host || Read(() => SessionLocation.Allowed(hostPath!));
         // The connected host can legitimately hold the startup lease for three minutes.
         bool startup = connected || Read(StartupRestored);
         List<SessionEnvironmentItem> items = [system, new("admin", admin, Reason: "session.adminRequired"), new("child", child), new("term", term),
@@ -118,21 +124,21 @@ public static class SessionEnvironment
         return enabled;
     }
 
-    static bool ValidHost()
+    static bool ValidHost(string hostPath)
     {
         try
         {
-            using var verified = new ChildHost.VerifiedHost();
+            using var verified = new ChildHost.VerifiedHost(hostPath);
             return true;
         }
         catch (FileNotFoundException) { return false; }
         catch (InvalidDataException) { return false; }
     }
 
-    static bool DesktopRuntime() => Environment.Version.Major == 10 && Environment.Is64BitProcess &&
+    static bool DesktopRuntime(string directory) => Environment.Version.Major == 10 && Environment.Is64BitProcess &&
         new[] { "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "System.Windows.Forms.dll",
             "System.Windows.Forms.Primitives.dll", "System.ServiceProcess.ServiceController.dll" }
-            .All(RuntimeDirectory.Contains);
+            .All(file => File.Exists(Path.Combine(directory, file)));
 
     public static SessionEnvironmentReport Repair(string root) => Change(root, false);
     public static SessionEnvironmentReport Restore(string root) => Change(root, true);

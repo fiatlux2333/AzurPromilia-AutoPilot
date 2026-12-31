@@ -8,7 +8,7 @@ public sealed partial class FarmEngine
     private enum Stage { Round, Scan, Confirm, Centre, SecondCentre, Lock, Loop, Search, Depart }
     private readonly LockSearch _search = new();
     private readonly LockSweep _sweepLock = new();
-    private bool _quickOpening;
+    private bool QuickSweep => _rotate && !_bossPoint;
     private readonly BattlePlan? _outputPlan;
     private readonly BattleSequence _output = new();
 
@@ -24,7 +24,7 @@ public sealed partial class FarmEngine
     private bool _unlockedOnce, _hasScanYaw;
     private double _turned, _scanYaw;
     private const int DecisionMs = 115;
-    private long _spotStartedAt, _fightStartedAt, _phaseAt, _loopAt;
+    private long _spotStartedAt, _fightStartedAt, _phaseAt, _loopAt, _rescanAfter;
     private long? _absentSince;
     private SkillReadiness _skills;
     private long _gapCloseAt, _skillCastAt, _lastRAt, _checkStarAt;
@@ -46,11 +46,11 @@ public sealed partial class FarmEngine
         // still checks the authored centre, soft limit and hard exclusions.
         var search = Mixed ? point.Station!.SearchStep() : "rotate";
         _rotate = search == "rotate" && _game.FullSearch;
-        _quickOpening = _rotate && !_bossPoint;
         run.Log.Add("farm.begin", $"point={_index + 1} S search={search} full={_game.FullSearch} output={_outputPlan?.OutputSummary ?? "builtin"}");
         _sweepLock.Reset();
         (_mode, _origin) = (Mode.Fight, _located && search == "sweep" ? _here : point.Position);
         (_round, _clearedRounds, _failedEngages) = (0, 0, 0);
+        _rescanAfter = 0;
         _lowMobAt = null;
         (_spotStartedAt, _fight) = (now, Stage.Search);
         _search.Start(opening: true, landingAt: landingAt);
@@ -99,15 +99,19 @@ public sealed partial class FarmEngine
     {
         bool exhausted = _round >= _settings.MaxTargetsPerSpot ||
             now - _spotStartedAt >= (long)(SpotSeconds * 1000);
+        if (_rescanAfter != 0)
+        {
+            if (!exhausted && _picture?.CapturedMs < _rescanAfter) return FarmStep.Running;
+            _rescanAfter = 0;
+            if (!exhausted) run.Status("farmShiny.residual");
+        }
         bool star = _vision.Locked;
-        if (!star && (_quickOpening || exhausted || _search.Due(now) || now >= _checkStarAt) && _picture is { } picture)
+        if (!star && (QuickSweep || exhausted || _search.Due(now) || now >= _checkStarAt) && _picture is { } picture)
         {
             _checkStarAt = now + 150;
             star = _game.ConfirmFarmLock(picture);
         }
-        bool target = !_quickOpening && !exhausted && (star || _search.SawStar) && (_bar != null ||
-            star && _bossBar.HasValue ||
-            Plates().Length > 0);
+        if (_combo || _inCombat || _bar != null || star || exhausted) _lowMobAt = null;
         if (_returnAfter != 0)
         {
             if (!star && !exhausted && _picture?.CapturedMs < _returnAfter) return FarmStep.Running;
@@ -120,36 +124,36 @@ public sealed partial class FarmEngine
         if (!exhausted && !star && !_search.SawStar && _round == 0 && _sweepLock.Probes == 0 && _search.Due(now) &&
             Mixed && !_bossPoint && _route.Points[_index].Station is { Search: "rotate", LockYawDeg: double desired } &&
             AimBeforeLock(run, scene, now, desired)) return FarmStep.Running;
-        if (_quickOpening && !exhausted && _picture is { } view)
+        LockAction action;
+        if (QuickSweep && !exhausted && _picture is { } view)
         {
             // The quick sweep has no idle gaps between clicks. Retry a missed
             // landing switch only before the very first baseline image.
-            if (!star && _sweepLock.Probes == 0 && RetryOpener(run, view, now))
+            if (_round == 0 && !star && _sweepLock.Probes == 0 && RetryOpener(run, view, now))
             {
                 _script.Wait(350);
                 return FarmStep.Running;
             }
             if (!_search.Due(now) && !star) return FarmStep.Running;
             cancel.ThrowIfCancellationRequested();
-            var decision = _game.ProbeDirection(_sweepLock, view, scene, run, star, _bar != null || _combo);
+            var decision = _game.ProbeDirection(_sweepLock, view, scene, run, star, _bar != null || _combo,
+                _clearedRounds > 0, (_route, _index));
             if (decision == SweepDecision.Frozen)
             {
-                run.Release();
-                run.Log.Add("farmShiny.reviewHud", $"probe={_sweepLock.Probes}");
-                return FarmStep.Review;
+                if (!CanLeaveCombat(scene)) return ReviewCombat(run);
+                CombatStalled = true;
+                return Failed(run, "farmShiny.searchFrozen", $"probe={_sweepLock.Probes}");
             }
-            if (decision == SweepDecision.Empty) return SpotDone(run, now);
-            if (decision != SweepDecision.Engage) return FarmStep.Running;
-            _quickOpening = false;
-            _round++;
-            _startedInCombo = _combo;
-            run.Status("farmShiny.fight");
-            return BeginLoop(run, run.NowMs);
+            if (decision is not (SweepDecision.Empty or SweepDecision.Engage)) return FarmStep.Running;
+            action = decision == SweepDecision.Empty ? LockAction.Leave : LockAction.Engage;
         }
-        bool first = star && !_search.SawStar;
-        var action = _search.Observe(now, star, target, exhausted);
-        if (_combo || _inCombat || _bar != null || star || exhausted) _lowMobAt = null;
-        if (first && !exhausted) run.Log.Add("farmShiny.residualLocked");
+        else
+        {
+            bool target = !exhausted && (star || _search.SawStar) &&
+                (_bar != null || star && _bossBar.HasValue || Plates().Length > 0);
+            if (star && !_search.SawStar && !exhausted) run.Log.Add("farmShiny.residualLocked");
+            action = _search.Observe(now, star, target, exhausted);
+        }
         switch (action)
         {
             case LockAction.Wait when _search.CanCheckOpener(now) && _picture is { } idle:
@@ -166,7 +170,7 @@ public sealed partial class FarmEngine
                 _round++;
                 _startedInCombo = _combo;
                 run.Status("farmShiny.fight");
-                return BeginLoop(run, now);
+                return BeginLoop(run, run.NowMs);
             case LockAction.UnlockThenScan:
                 run.Send(new(InputKind.Press, "middle", 55));
                 run.Log.Add("farmShiny.openingUnlock");
@@ -184,10 +188,10 @@ public sealed partial class FarmEngine
                 _fight = Stage.Depart;
                 break;
             case LockAction.Leave:
-                if (_lowMobAt is long cleared && !_search.SawStar && _search.Attempts == 3 &&
+                if (_lowMobAt is long cleared && (QuickSweep || !_search.SawStar && _search.Attempts == 3) &&
                     _picture is { } last && BossBar.Read(last) == null)
                     _game.ConfirmMobClear(last, cleared);
-                run.Log.Add("farmShiny.residualLeave");
+                if (_clearedRounds > 0) run.Log.Add("farmShiny.residualLeave");
                 return SpotDone(run, now);
         }
         return FarmStep.Running;
@@ -231,7 +235,7 @@ public sealed partial class FarmEngine
             // Without a reliable yaw, start the stationary sweep from this view.
             // A front-only station retains its visual nameplate fallback.
             run.Stage("farmRecord.aimScan", $"point={_index + 1} target={desired:F1} actual={measured:F1} turns={_aimTurns}");
-            if (_quickOpening) return false;
+            if (QuickSweep) return false;
             _fight = Stage.Round;
             return true;
         }
@@ -549,7 +553,7 @@ public sealed partial class FarmEngine
                 if (!_bossPoint && _vision.Locked &&
                     FarmGuard.FinishLockCheck(now - _fightStartedAt, _hpFrames, _vision.Enemy(matchStar: true)))
                     return FarmStep.Running;
-                if (_clearedRounds == 0 && _vision.Locked)
+                if (!QuickSweep && _clearedRounds == 0 && _vision.Locked)
                     run.Send(new(InputKind.Press, "middle", 55));
                 return LeaveFight(run, FightExit.NoTarget);
             }
@@ -578,7 +582,11 @@ public sealed partial class FarmEngine
         _vision.ForgetSliver();
         run.Release();
         _keys.Forget();
-        if (exit == FightExit.Cleared && !_bossPoint) _clearedRounds++;
+        if (exit == FightExit.Cleared && !_bossPoint)
+        {
+            _clearedRounds++;
+            _failedEngages = 0;
+        }
         else
         {
             if (_bossEvidence.Watching && _bossEngaged)
@@ -589,28 +597,48 @@ public sealed partial class FarmEngine
         }
         if (exit == FightExit.NoTarget)
         {
+            if (QuickSweep && !_confirmed) _round--;
             _failedEngages++;
             run.Log.Add("farmShiny.noHit", $"point={_index + 1} attempt={_failedEngages} star={_vision.Star} " +
                 $"hp={_bar?.FillText ?? "-"} confirmed={_confirmed} combo={_everSawCombo}");
         }
-        switch (FarmGuard.AfterFight(exit, _clearedRounds, _failedEngages))
+        var next = FarmGuard.AfterFight(exit, _clearedRounds, _failedEngages);
+        if (exit == FightExit.NoTarget && QuickSweep && next != FollowUp.Leave)
+        {
+            if (!_sweepLock.ResumeAfterMiss(_sweepLock.Current)) return SpotDone(run, run.NowMs, exit);
+            _search.Start();
+            _fight = Stage.Search;
+            if (_vision.Locked && _picture is { } live && _game.IsCurrent(live))
+            {
+                run.Send(new(InputKind.Press, "middle", 55));
+                _script.Wait(150);
+            }
+            run.Status(_clearedRounds > 0 ? "farmShiny.residual" : "farmShiny.openingScan");
+            return FarmStep.Running;
+        }
+        switch (next)
         {
             case FollowUp.Residual:
                 _returnTurns = _returnSteps = 0;
                 _search.Start();
+                if (QuickSweep) _sweepLock.Reset();
                 _fight = Stage.Search;
-                _script.Wait(170);
+                if (exit == FightExit.Cleared)
+                {
+                    _rescanAfter = run.NowMs + FarmGuard.RescanDelayMs;
+                    return FarmStep.Running;
+                }
+                if (!QuickSweep) _script.Wait(170);
                 run.Status("farmShiny.residual");
                 return FarmStep.Running;
             case FollowUp.Retry:
                 _script.Wait(100);
-                _quickOpening = _rotate && !_bossPoint;
-                if (_quickOpening)
+                if (QuickSweep)
                 {
                     _sweepLock.Reset();
                     _search.Start(opening: true);
                 }
-                _fight = _quickOpening ? Stage.Search : Stage.Round;
+                _fight = QuickSweep ? Stage.Search : Stage.Round;
                 return FarmStep.Running;
             default:
                 return SpotDone(run, run.NowMs, exit);
@@ -624,8 +652,13 @@ public sealed partial class FarmEngine
             BossUnconfirmed = exit is not (FightExit.TimedOut or FightExit.Leashed) && _bossSite.HasValue &&
                 !_inCombat && _bossBar == null && _picture is { } end && _game.ClearView(end) &&
                 _game.BossMarks(end) is { Locked: false, Combo: false };
-            run.Log.Add(BossUnconfirmed ? "farm.bossUnconfirmed" : exit == FightExit.TimedOut ? "farm.timeout" : "farm.bossLost",
-                $"line={_route.Id} point={_index + 1} id={_route.Points[_index].PointId} exit={exit} engaged={_bossEngaged} pending={_bossEvidence.Pending} dots={_bossBar?.Dots} hp={_bossBar?.Ratio:F3}");
+            string detail = $"line={_route.Id} point={_index + 1} id={_route.Points[_index].PointId} exit={exit} engaged={_bossEngaged} pending={_bossEvidence.Pending} dots={_bossBar?.Dots} hp={_bossBar?.Ratio:F3}";
+            if (exit == FightExit.TimedOut)
+            {
+                CombatStalled = true;
+                run.Fail("farm.timeout", detail);
+            }
+            else run.Log.Add(BossUnconfirmed ? "farm.bossUnconfirmed" : "farm.bossLost", detail);
             return EndStation(run, BossUnconfirmed ? FarmStep.Done : FarmStep.Failed);
         }
         if (exit == null) _game.Farming.Searched();

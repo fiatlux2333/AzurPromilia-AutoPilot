@@ -1267,3 +1267,10 @@ footer input {
     padding: 0 7px;
   }
 }
+
+.community-review { overflow-wrap: anywhere; }
+.community-review section { padding:16px 0; border-bottom:1px solid var(--stroke) }
+.community-review small { display:block; margin-bottom:12px; color:var(--sub) }
+.community-review input { min-width:0; flex:1 }
+.review-columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr)); gap:12px; margin:12px 0 }
+.review-columns pre { background:var(--muted); padding:12px; white-space:pre-wrap; max-height:360px; overflow:auto }

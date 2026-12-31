@@ -135,15 +135,16 @@ internal sealed class SeedBuy(GameSession game, HomeSchedule schedule) : IActivi
             case Phase.Arrive:
             case Phase.Right:
             case Phase.Interact:
+            case Phase.Open:
                 if (Has("shop")) Next(Phase.Select, run);
                 else if (_phase == Phase.Arrive && !_approach.Stable(frame.CapturedMs, Has("homeStable")))
                 {
                     if (Has("homeConfirm") && Retry()) game.Click(run, scene, "homeConfirm", 1000);
                 }
-                else if (Has("shopInteract"))
+                else if (Has("shopInteract") && (_phase != Phase.Open || Retry()))
                 {
                     game.Key(run, scene, "interact", 850);
-                    Next(Phase.Open, run);
+                    if (_phase != Phase.Open) Next(Phase.Open, run);
                 }
                 else if (_phase == Phase.Arrive && Has("homeInside"))
                 {
@@ -159,18 +160,14 @@ internal sealed class SeedBuy(GameSession game, HomeSchedule schedule) : IActivi
                     _moveUntil = run.NowMs + RightMs;
                     Next(Phase.Interact, run);
                 }
-                else if (_phase == Phase.Interact && Has("homeInside") && run.NowMs >= _retryAt)
+                else if (_phase is Phase.Interact or Phase.Open && Has("homeInside") && run.NowMs >= _retryAt)
                 {
-                    if (!_approach.TryReenter()) return run.Unavailable("seed.unconfirmed", "Interact");
+                    if (!_approach.TryReenter()) return run.Unavailable("seed.unconfirmed", _phase.ToString());
                     _reenter = true;
                     run.Stage("seed.reenter", $"attempt={_approach.Reentries}");
                     game.Key(run, scene, "homestead", 600);
                     Next(Phase.Leave, run);
                 }
-                break;
-            case Phase.Open:
-                if (Has("shop")) Next(Phase.Select, run);
-                else if (Has("shopInteract") && Retry()) game.Key(run, scene, "interact", 850);
                 break;
             case Phase.Select:
                 if (Has("reward") && Actions > 0 && Retry()) game.Click(run, scene, "reward", 800);

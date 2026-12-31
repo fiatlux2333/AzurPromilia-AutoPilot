@@ -1,0 +1,758 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "APAP NEXT community v1 (preview)",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true, "maxItems": 7,
+          "items": { "enum": ["scene.read", "nav.read", "task.patrol", "nav.goto", "task.read", "task.daily", "task.mail"] }
+        },
+        "entry": {
+          "$ref": "#/$defs/key"
+        },
+        "parameters": {
+          "$ref": "#/$defs/parameters"
+        },
+        "outputs": {
+          "$ref": "#/$defs/outputs"
+        },
+        "nodes": {
+          "$ref": "#/$defs/nodes"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "capabilities",
+        "entry",
+        "parameters",
+        "outputs",
+        "nodes"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 9,
+          "items": {
+            "enum": [
+              "scene.read",
+              "nav.read",
+              "task.patrol",
+              "task.daily",
+              "task.mail",
+              "nav.goto",
+              "task.read",
+              "codex.read",
+              "state.write"
+            ]
+          }
+        },
+        "actions": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/key"
+          },
+          "minProperties": 1,
+          "maxProperties": 8,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sources": {
+                "const": [
+                  "manual"
+                ]
+              },
+              "label": {
+                "$ref": "#/$defs/label"
+              },
+              "entry": {
+                "$ref": "#/$defs/key"
+              },
+              "parameters": {
+                "$ref": "#/$defs/parameters"
+              },
+              "outputs": {
+                "$ref": "#/$defs/outputs"
+              },
+              "nodes": {
+                "$ref": "#/$defs/nodes"
+              },
+              "outputLabels": {
+                "type": "object",
+                "propertyNames": {
+                  "$ref": "#/$defs/key"
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/label"
+                },
+                "maxProperties": 16
+              }
+            },
+            "required": [
+              "sources",
+              "label",
+              "entry",
+              "parameters",
+              "outputs",
+              "nodes"
+            ]
+          }
+        },
+        "view": {
+          "$ref": "#/$defs/view"
+        },
+        "presets": {
+          "const": true
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "capabilities",
+        "actions"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "codex.read",
+              "state.write"
+            ]
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "view": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "const": "codex"
+            },
+            "filters": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "owned",
+                  "unowned",
+                  "needStarBond",
+                  "unreached",
+                  "variant",
+                  "normal",
+                  "watched"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 7,
+              "uniqueItems": true
+            },
+            "sort": {
+              "enum": [
+                "id",
+                "name",
+                "missing"
+              ]
+            }
+          },
+          "required": [
+            "source",
+            "filters",
+            "sort"
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "capabilities",
+        "view"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "capabilities": {
+          "const": [
+            "state.write"
+          ]
+        },
+        "view": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "const": "draft"
+            },
+            "groups": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/label"
+              },
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true
+            },
+            "slots": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/label"
+              },
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "source",
+            "groups",
+            "slots",
+            "choices"
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "capabilities",
+        "view"
+      ]
+    }
+  ],
+  "$defs": {
+    "key": {
+      "type": "string",
+      "pattern": "^(?!(?:constructor|prototype)$)[a-zA-Z][a-zA-Z0-9_]{0,31}$"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u202A-\\u202E\\u2066-\\u2069]+$"
+    },
+    "integer": {
+      "type": "integer",
+      "minimum": -2147483648,
+      "maximum": 2147483647
+    },
+    "parameter": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "integer"
+            },
+            "min": {
+              "$ref": "#/$defs/integer"
+            },
+            "max": {
+              "$ref": "#/$defs/integer"
+            },
+            "default": {
+              "$ref": "#/$defs/integer"
+            },
+            "label": {
+              "$ref": "#/$defs/label"
+            }
+          },
+          "required": [
+            "type",
+            "min",
+            "max",
+            "default",
+            "label"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "boolean"
+            },
+            "default": {
+              "type": "boolean"
+            },
+            "label": {
+              "$ref": "#/$defs/label"
+            }
+          },
+          "required": [
+            "type",
+            "default",
+            "label"
+          ]
+        }
+      ]
+    },
+    "scenePage": {
+      "enum": ["ap.world", "ap.menu", "ap.map", "ap.region"]
+    },
+    "sceneLimit": {
+      "type": "integer", "minimum": 1, "maximum": 3
+    },
+    "navMap": { "enum": ["sprout-valley", "felis"] },
+    "navArg": {
+      "type": "object", "additionalProperties": false,
+      "properties": { "param": { "$ref": "#/$defs/key" } }, "required": ["param"]
+    },
+    "navCoord": {
+      "oneOf": [{ "type": "number", "minimum": 0, "maximum": 32768 }, { "$ref": "#/$defs/navArg" }]
+    },
+    "worldSignals": {
+      "type": "object", "minProperties": 1, "additionalProperties": false,
+      "description": "仅在无遮挡且有小地图的大世界同一帧比较全部指定项。true 表示识别到，false 仅表示未识别到。未指定项忽略。",
+      "properties": {
+        "combat": { "type": "boolean", "description": "识别到战斗迹象或首领血条。" },
+        "bossBar": { "type": "boolean", "description": "识别到首领血条，会同时命中 combat。" },
+        "skillHud": { "type": "boolean", "description": "步行技能栏可见。排除骑乘和飞行，不判断技能冷却。" },
+        "mounted": { "type": "boolean", "description": "识别到骑乘或飞行。" },
+        "flying": { "type": "boolean", "description": "识别到飞行，会同时命中 mounted。" },
+        "interact": { "type": "boolean", "description": "识别到交互提示词或拾取行图标，不返回文字、位置或可操作性判断。" }
+      },
+      "not": {
+        "anyOf": [
+          { "required": ["mounted", "flying"], "properties": { "mounted": { "const": false }, "flying": { "const": true } } },
+          { "required": ["combat", "bossBar"], "properties": { "combat": { "const": false }, "bossBar": { "const": true } } },
+          { "required": ["skillHud", "mounted"], "properties": { "skillHud": { "const": true }, "mounted": { "const": true } } },
+          { "required": ["skillHud", "flying"], "properties": { "skillHud": { "const": true }, "flying": { "const": true } } }
+        ]
+      }
+    },
+    "timeout": {
+      "oneOf": [
+        { "type": "integer", "minimum": 1000, "maximum": 10000 },
+        {
+          "type": "object", "additionalProperties": false,
+          "properties": { "param": { "$ref": "#/$defs/key" } },
+          "required": ["param"]
+        }
+      ]
+    },
+    "node": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "scene.wait"
+            },
+            "page": { "$ref": "#/$defs/scenePage" },
+            "timeoutMs": { "$ref": "#/$defs/timeout" },
+            "stableFrames": { "$ref": "#/$defs/sceneLimit" },
+            "attempts": { "$ref": "#/$defs/sceneLimit" },
+            "onMatch": {
+              "$ref": "#/$defs/key"
+            },
+            "onTimeout": {
+              "$ref": "#/$defs/key"
+            }
+          },
+          "description": "等待指定页面，连续确认后走 onMatch，全部尝试超时后走 onTimeout。每次等待 1000 至 10000 毫秒，stableFrames 与 attempts 默认为 1。",
+          "required": [
+            "op",
+            "page",
+            "timeoutMs",
+            "onMatch",
+            "onTimeout"
+          ]
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "op": { "const": "scene.select" },
+            "routes": {
+              "type": "object", "minProperties": 2, "maxProperties": 4,
+              "propertyNames": { "$ref": "#/$defs/scenePage" },
+              "additionalProperties": { "$ref": "#/$defs/key" }
+            },
+            "timeoutMs": { "$ref": "#/$defs/timeout" },
+            "stableFrames": { "$ref": "#/$defs/sceneLimit" },
+            "attempts": { "$ref": "#/$defs/sceneLimit" },
+            "onTimeout": { "$ref": "#/$defs/key" }
+          },
+          "description": "同一帧只认一个页面。连续确认后按 routes[页面标识] 跳转，全部尝试超时走 onTimeout。同一条路径的总等待上限为 30000 毫秒。",
+          "required": ["op", "routes", "timeoutMs", "onTimeout"]
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "op": { "const": "scene.match" },
+            "where": { "$ref": "#/$defs/worldSignals" },
+            "timeoutMs": { "$ref": "#/$defs/timeout" },
+            "stableFrames": { "$ref": "#/$defs/sceneLimit" },
+            "attempts": { "$ref": "#/$defs/sceneLimit" },
+            "onMatch": { "$ref": "#/$defs/key" },
+            "onMismatch": { "$ref": "#/$defs/key" },
+            "onTimeout": { "$ref": "#/$defs/key" }
+          },
+          "description": "大世界连续满足全部条件走 onMatch。连续不满足走可选的 onMismatch，省略时继续等待。其他页面、遮挡、缺小地图会中断连续计数。全部尝试超时走 onTimeout。stableFrames 和 attempts 默认均为 1，路径预算 30000 毫秒。",
+          "required": ["op", "where", "timeoutMs", "onMatch", "onTimeout"]
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "op": { "const": "nav.locate" },
+            "mapId": { "$ref": "#/$defs/navMap" },
+            "mapVersion": { "$ref": "#/$defs/label" },
+            "target": {
+              "type": "object", "additionalProperties": false, "required": ["x", "y", "radiusM"],
+              "properties": {
+                "x": { "$ref": "#/$defs/navCoord" }, "y": { "$ref": "#/$defs/navCoord" },
+                "radiusM": { "oneOf": [{ "type": "number", "minimum": 1, "maximum": 5000 }, { "$ref": "#/$defs/navArg" }] }
+              }
+            },
+            "timeoutMs": { "$ref": "#/$defs/timeout" },
+            "attempts": { "$ref": "#/$defs/sceneLimit" },
+            "onMatch": { "$ref": "#/$defs/key" },
+            "onMismatch": { "$ref": "#/$defs/key" },
+            "onTimeout": { "$ref": "#/$defs/key" }
+          },
+          "description": "在指定地图上通过两帧小地图定位。observations[].location 含 mapId、mapVersion、线路坐标 x/y 和可空的场景米距离 distanceM。可指定 target，范围内走 onMatch，范围外走可选的 onMismatch。未确认走 onTimeout。无输入。",
+          "dependentRequired": { "onMismatch": ["target"] },
+          "required": ["op", "mapId", "mapVersion", "timeoutMs", "onMatch", "onTimeout"]
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "op": { "const": "nav.goto" },
+            "mapId": { "$ref": "#/$defs/navMap" },
+            "mapVersion": { "$ref": "#/$defs/label" },
+            "target": {
+              "type": "object", "additionalProperties": false, "required": ["x", "y", "radiusM"],
+              "properties": {
+                "x": { "$ref": "#/$defs/navCoord" }, "y": { "$ref": "#/$defs/navCoord" },
+                "radiusM": { "oneOf": [{ "type": "number", "minimum": 1, "maximum": 60 }, { "$ref": "#/$defs/navArg" }] }
+              }
+            }
+          },
+          "description": "终止入口并请求一次地面导航。outputs 必须为空。x/y 为线路坐标，radiusM 为场景米。玩家确认后从当前位置前往一个停留点。不能指定传送、飞行、交互或循环。另一次手动运行可用 task.result 查看结果。",
+          "required": ["op", "mapId", "mapVersion", "target"]
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "op": { "const": "task.result" },
+            "action": { "$ref": "#/$defs/key" },
+            "node": { "$ref": "#/$defs/key" },
+            "maxAgeSec": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 3600 },
+            "routes": {
+              "type": "object", "additionalProperties": false,
+              "required": ["done", "partial", "unavailable", "failed", "stopped", "missing"],
+              "properties": {
+                "done": { "$ref": "#/$defs/key" }, "partial": { "$ref": "#/$defs/key" },
+                "unavailable": { "$ref": "#/$defs/key" }, "failed": { "$ref": "#/$defs/key" },
+                "stopped": { "$ref": "#/$defs/key" }, "missing": { "$ref": "#/$defs/key" }
+              }
+            }
+          },
+          "description": "读取同包指定 action 和 node 上次发起的 nav.goto、task.patrol、task.daily 或 task.mail 结果。当前入口须包含来源入口全部同名同类型参数。参数值或目标不符、过期、无记录走 missing。observations[].task 为 null 或含 status、attemptId、durationMs、retry、count、total、skipped、received，后四项可空。仅 done 表示完成。领奖还须看 received。后续表达式用 ref 引用本查询节点。",
+          "required": ["op", "action", "node", "routes"]
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "properties": { "op": { "const": "task.daily" } },
+          "description": "请求内置日常奖励领取一次，需玩家确认。终点节点，入口 outputs 必须为空。用 task.result 查询实际结果。",
+          "required": ["op"]
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "properties": { "op": { "const": "task.mail" } },
+          "description": "请求内置邮件附件领取一次，需玩家确认。终点节点，入口 outputs 必须为空。用 task.result 查询实际结果。",
+          "required": ["op"]
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "op": { "const": "task.patrol" },
+            "mapId": { "$ref": "#/$defs/navMap" },
+            "routeId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,96}$" }
+          },
+          "description": "终止本次入口并请求确认一轮普通巡航，入口 outputs 必须为空。用 routes --host 查询内置线路。宿主核对当前线路后显示真实目标，玩家另行确认才启动。无自动执行或完成回调。",
+          "required": ["op", "mapId", "routeId"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "finish"
+            },
+            "status": {
+              "enum": [
+                "success",
+                "partial"
+              ]
+            },
+            "values": {
+              "type": "object",
+              "propertyNames": {
+                "$ref": "#/$defs/key"
+              },
+              "minProperties": 0,
+              "maxProperties": 16,
+              "additionalProperties": {
+                "$ref": "#/$defs/expression"
+              }
+            }
+          },
+          "description": "结束入口，values 的键与类型须和 outputs 一一对应。未能确认时使用 partial。",
+          "required": [
+            "op",
+            "status",
+            "values"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "branch"
+            },
+            "condition": {
+              "$ref": "#/$defs/expression"
+            },
+            "onTrue": {
+              "$ref": "#/$defs/key"
+            },
+            "onFalse": {
+              "$ref": "#/$defs/key"
+            }
+          },
+          "description": "condition 必须为布尔值或布尔表达式。根据结果走 onTrue 或 onFalse。",
+          "required": [
+            "op",
+            "condition",
+            "onTrue",
+            "onFalse"
+          ]
+        }
+      ]
+    },
+    "reference": {
+      "description": "ref 必须在同一入口的每条到达路径上先执行。available 表示有观察或任务记录。画面与定位支持 attempt。scene.match 和带目标的 nav.locate 支持 matched，后者可读 distanceM。task.result 可读 durationSec、retry、count、total，巡航及导航可读 skipped，领奖可读 received 和 nothingToClaim。秒和米向上取整，可能缺失的整数必须指定 fallback。",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "ref": { "$ref": "#/$defs/key" },
+            "field": { "enum": ["available", "matched", "attempt", "received", "nothingToClaim"] }
+          },
+          "required": ["ref", "field"]
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "ref": { "$ref": "#/$defs/key" },
+            "field": { "enum": ["durationSec", "retry", "count", "total", "skipped", "distanceM"] },
+            "fallback": { "$ref": "#/$defs/integer" }
+          },
+          "required": ["ref", "field", "fallback"]
+        }
+      ]
+    },
+    "expression": {
+      "description": "常量、参数、先前节点字段或二元整数运算，最多嵌套四层。gte 返回布尔值，其余函数返回 32 位整数。ceilDiv 的除数必须恒为正。",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/integer"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "param": {
+              "$ref": "#/$defs/key"
+            }
+          },
+          "required": [
+            "param"
+          ]
+        },
+        { "$ref": "#/$defs/reference" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fn": {
+              "enum": [
+                "add",
+                "sub",
+                "mul",
+                "min",
+                "max",
+                "ceilDiv",
+                "gte"
+              ]
+            },
+            "left": {
+              "$ref": "#/$defs/expression"
+            },
+            "right": {
+              "$ref": "#/$defs/expression"
+            }
+          },
+          "required": [
+            "fn",
+            "left",
+            "right"
+          ]
+        }
+      ]
+    },
+    "view": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "const": "codex"
+            },
+            "filters": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "owned",
+                  "unowned",
+                  "needStarBond",
+                  "unreached",
+                  "variant",
+                  "normal",
+                  "watched"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 7,
+              "uniqueItems": true
+            },
+            "sort": {
+              "enum": [
+                "id",
+                "name",
+                "missing"
+              ]
+            }
+          },
+          "description": "读取本地图鉴，组合筛选并独立保存关注列表。",
+          "required": [
+            "source",
+            "filters",
+            "sort"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "const": "draft"
+            },
+            "groups": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/label"
+              },
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true
+            },
+            "slots": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/label"
+              },
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true
+            }
+          },
+          "description": "按分组和槽位编辑多份本地草稿，仅保存选项索引。",
+          "required": [
+            "source",
+            "groups",
+            "slots",
+            "choices"
+          ]
+        }
+      ]
+    },
+    "parameters": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/key"
+      },
+      "minProperties": 0,
+      "maxProperties": 32,
+      "additionalProperties": {
+        "$ref": "#/$defs/parameter"
+      }
+    },
+    "outputs": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/key"
+      },
+      "minProperties": 0,
+      "maxProperties": 16,
+      "additionalProperties": {
+        "enum": [
+          "boolean",
+          "integer"
+        ]
+      }
+    },
+    "nodes": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/key"
+      },
+      "minProperties": 1,
+      "maxProperties": 128,
+      "additionalProperties": {
+        "$ref": "#/$defs/node"
+      }
+    }
+  }
+}

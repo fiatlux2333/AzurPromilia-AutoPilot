@@ -5,6 +5,26 @@ namespace Apap.Plugins.EggThief;
 
 internal enum ViewSource { Camera, Arrow, Mouse, Motion, Probe, Weak }
 
+internal struct EggRecheck
+{
+    private long? _firstUnknown;
+    internal long? Started { get; private set; }
+    internal bool SawBattle { get; private set; }
+
+    // A battle shares the stage deadline but never renews the HUD window.
+    internal bool Accept(string? reason, bool airborne, int interruptions, long now, bool worldVisible = false)
+    {
+        if (interruptions != 1) return false;
+        if (reason == "session.battle") SawBattle = true;
+        else if (reason == "session.waitPage" && (airborne || SawBattle)) _firstUnknown ??= now;
+        else return false;
+        // A passive mine lookup can return straight to the world with the old battle reason.
+        if ((worldVisible || reason == "session.waitPage") && _firstUnknown is long since && now - since > 1500) return false;
+        Started ??= now;
+        return true;
+    }
+}
+
 // Re-estimate the response after each isolated pulse. The camera, not the character arrow,
 // defines the movement axes. Do not carry the acceleration estimate across a dismount.
 public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded = false)

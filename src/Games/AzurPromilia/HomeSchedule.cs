@@ -20,9 +20,22 @@ public sealed class HomeAlarm
 {
     private long _generation;
     public HomeVisit[] Visits { get; private set; } = [];
-    public DateTimeOffset? Due => Visits.Length == 0 ? null : Group().Last().At;
-    private IEnumerable<HomeVisit> Group() => Visits.TakeWhile(v => v.At - Visits[0].At <= TimeSpan.FromMinutes(5));
-    public void Restore(IEnumerable<HomeVisit> visits) => Visits = visits.OrderBy(v => v.At).ToArray();
+    private DateTimeOffset _lastGroup, _rotationUntil;
+    public DateTimeOffset? Due => Visits.Length == 0 ? null : Visits[GroupEnd(0)].At;
+
+    private int GroupEnd(int start)
+    {
+        int end = start;
+        while (end + 1 < Visits.Length && Visits[end + 1].At - Visits[start].At <= TimeSpan.FromMinutes(5)) end++;
+        return end;
+    }
+
+    public void Restore(IEnumerable<HomeVisit> visits)
+    {
+        Visits = visits.OrderBy(v => v.At).ToArray();
+        _lastGroup = _rotationUntil = default;
+    }
+
     public void ApplyOptions(long generation, HomeOptions options)
     {
         if (generation != _generation || Visits.Length == 0) return;
@@ -32,14 +45,41 @@ public sealed class HomeAlarm
     {
         if (generation != _generation || visit.Number <= 0 || visit.Job.Home?.Repeats(visit.Module) != true) return;
         var others = Visits.Where(v => v.Module != visit.Module || v.Number != visit.Number);
-        Restore(visit.At == default ? others : others.Append(visit));
+        Visits = visit.At == default ? others.ToArray() : others.Append(visit).OrderBy(v => v.At).ToArray();
+    }
+
+    // If the first group stays overdue, give the other ready groups a turn. Freeze the
+    // cutoff on the first such turn so freshly rearmed jobs cannot delay wraparound.
+    private (int Start, int End) SelectGroup(int firstEnd, DateTimeOffset now)
+    {
+        int end = firstEnd;
+        while (Visits[end].At <= _lastGroup && end + 1 < Visits.Length)
+        {
+            int start = end + 1;
+            end = GroupEnd(start);
+            if (Visits[end].At > now || _rotationUntil != default && Visits[end].At > _rotationUntil) break;
+            if (Visits[end].At <= _lastGroup) continue;
+            if (_rotationUntil == default) _rotationUntil = now;
+            return (start, end);
+        }
+        _rotationUntil = default;
+        return (0, firstEnd);
     }
 
     // Keep the group durable until each building reports its replacement or an empty queue.
     public Job[] DueGroup(DateTimeOffset now, long generation)
     {
-        if (generation != _generation || Visits.Length == 0 || Due > now) return [];
-        return Group().Select(v => v.Job with { Building = v.Number, Rounds = 1, Rescan = false,
+        if (generation != _generation || Visits.Length == 0) return [];
+        int firstEnd = GroupEnd(0);
+        if (Visits[firstEnd].At > now) return [];
+        var (start, end) = SelectGroup(firstEnd, now);
+        _lastGroup = Visits[end].At;
+        var due = Visits[start..(end + 1)];
+        var nests = due.Where(v => v.Module == "hatch").Select(v => v.Number).Distinct().ToArray();
+        return due.Where(v => v.Module != "hatch" || v.Number == nests[0]).Select(v => v.Job with
+        {
+            Building = v.Number, Rounds = 1, Rescan = false,
+            VisitNests = v.Module == "hatch" ? nests : null,
             Home = v.Job.Home! with { Modules = [v.Module], Harvest = false } }).ToArray();
     }
     public long Generation => _generation;
@@ -47,6 +87,7 @@ public sealed class HomeAlarm
     public void Cancel()
     {
         _generation++;
+        _lastGroup = _rotationUntil = default;
         Visits = [];
     }
 
@@ -56,9 +97,18 @@ public sealed class HomeSchedule
 {
     public volatile HomeIndex Index = new();
 
+    // A settlement alone never confirms a hatch. Only the two result controls can bypass this wait.
     public static bool WaitForNest(string page, string? overlay, bool transition, bool resultVisible) =>
-        !resultVisible && (overlay is "ap.unknown" or "ap.blocker" or "ap.settlement" ||
-            overlay == null && (transition || page == "ap.unknown"));
+        !resultVisible && (overlay == null && transition || WaitForProduction(page, overlay, collecting: false));
+
+    internal static bool WaitForProduction(string page, string? overlay, bool collecting) =>
+        overlay switch
+        {
+            null => page == "ap.unknown",
+            "ap.unknown" or "ap.blocker" => true,
+            "ap.settlement" => !collecting,
+            _ => false
+        };
 
     public static int RowStart(IEnumerable<(int Number, int Column)> labels)
     {
@@ -125,6 +175,17 @@ public sealed class HomeSchedule
     public static int[] Due(NestPlan[] plans, DateTimeOffset now) => plans
         .Where(p => p.Visit <= now.AddMinutes(10) && p.Checked <= now.AddMinutes(-5))
         .OrderBy(p => p.Scroll).Select(p => p.Number).ToArray();
+
+    public static HomeIndex RecordNest(HomeIndex index, NestPlan plan)
+    {
+        // A moved nest can leave three old numbers in the cache until the survey finishes.
+        var others = (index.Nests ?? []).Where(p => p.Number != plan.Number).OrderByDescending(p => p.Checked).ToArray();
+        return index with { Nests = others.Take(2).Append(plan).OrderBy(p => p.Number).ToArray(),
+            Scanned = others.Length > 2 ? default : index.Scanned };
+    }
+
+    public static DateTimeOffset NestAlarm(NestPlan plan, bool collectedAfterFill) =>
+        plan.Seconds.Length == 0 && !collectedAfterFill ? default : plan.Ends ?? plan.Visit;
 
     public static NestPlan? NextCompletion(NestPlan[] plans) =>
         plans.Where(p => p.Ends != null).MinBy(p => p.Ends) ?? plans.MinBy(p => p.Visit);

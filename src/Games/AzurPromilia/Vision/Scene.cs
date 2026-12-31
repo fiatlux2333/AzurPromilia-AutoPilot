@@ -15,6 +15,25 @@ public sealed record Scene(
     public string? CardReview { get; init; }
     public bool Transition => Page == "ap.loading";
     public bool InCombat => Hits.ContainsKey("combat");
+    public bool HatchResult => Hits.ContainsKey("resultClose") && Hits.ContainsKey("resultTools");
+    public int HomeFreeSlots => MillView.FreeSlots(Hits.ContainsKey("idleSlot0"), Hits.ContainsKey("idleSlot1"),
+        Hits.ContainsKey("idleSlot2"), Hits.ContainsKey("idleSlot3"));
+    public int HomeAmount() => HomeReading("amount.");
+    public int EggRows() => HomeReading("eggRows.");
+    public int BatchSeconds() => HomeReading("eggTime.");
+    public int QueueSeconds(int slot = 0) => HomeReading(slot == 0 ? "clock0." : $"clock{slot}.");
+
+    private int HomeReading(string prefix)
+    {
+        int result = 0;
+        foreach (string key in Hits.Keys)
+        {
+            if (!key.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            if (result != 0 || !int.TryParse(key.AsSpan(prefix.Length), out result)) return 0;
+        }
+        return result;
+    }
+
     public bool Mounted => Hits.ContainsKey("mounted") || Flying;
     public bool Flying => Hits.ContainsKey("flying");
     public PixelRect? MiniMap => Hits.TryGetValue("minimap", out var rect) ? rect : null;

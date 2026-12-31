@@ -10,6 +10,15 @@ public sealed partial class GameSession
     public long ReceiptFrame { get; private set; } = -1;
     private readonly OverlayStillness _arrival = new();
 
+    // Read only: a failed step may have timed out before observing the current frame.
+    public async ValueTask<bool> CanResumeHomeAsync(Frame? frame, RunContext run, CancellationToken token)
+    {
+        if (frame == null || !IsCurrent(frame) || frame.Sequence <= run.LastCommandFrame) return false;
+        var scene = await _vision.ObserveAsync(frame, null, "ap.buildings", token).ConfigureAwait(false);
+        return IsCurrent(frame) && scene.Overlay == null && !scene.Hits.ContainsKey("danger") &&
+            (scene.Page is "ap.buildings" or "ap.home" or "ap.menu" || scene is { Page: "ap.world", MiniMap: not null });
+    }
+
     private void WatchBuildingRow(Scene scene, InputAction action)
     {
         BuildingRowMoved = false;
@@ -40,7 +49,7 @@ public sealed partial class GameSession
     // The shop owns its prompts. Ordinary popup recovery must never accept or dismiss a transaction.
     public async ValueTask<Scene?> SeedShopAsync(Frame? frame, RunContext run, bool travelling, CancellationToken token)
     {
-        if (!ReadyFrame(frame, run, token, true) || frame == null || !IsCurrent(frame)) return null;
+        if (!ReadyFrame(frame, run, true) || frame == null || !IsCurrent(frame)) return null;
         if (travelling && _vision.TeleportCrest(frame))
         {
             _arrival.Reset();

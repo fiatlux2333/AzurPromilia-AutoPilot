@@ -36,6 +36,7 @@ internal sealed class FarmLine : IActivity
     public bool FindSaved { get; private set; }
     public bool RetryFromStart { get; private set; }
     public bool FlightFailed { get; private set; }
+    public bool CombatStalled => _engine?.CombatStalled == true || _game.BattleError is "farmShiny.searchFrozen" or "farm.timeout";
     public int SkipStations => _mixed?.VisitedThrough ?? Reached;
     public string? PartialReason => _mixed is { UnverifiedBosses: > 0 } ? "farm.bossUnconfirmed"
         : _mixed is { Skipped: > 0 } ? "nav.gap" : null;
@@ -77,7 +78,12 @@ internal sealed class FarmLine : IActivity
                 string picture = shots.Keep(frame, FarmShots.Found);
                 _missingPicture = picture.Length == 0;
                 _saveFind = () => _journal.FoundSpecial(FarmBatch.Id, route.Id, DiscoveryVision.Special,
-                    hit.Channel, at, picture, route.MapId, origin => _savedOrigin = origin);
+                    hit.Channel, at, picture, route.MapId, (origin, id) =>
+                    {
+                        _savedOrigin = origin;
+                        game.OnFarmFind?.Invoke(new(id, route.MapId, route.FindAction,
+                            hit.Channel == "farmShiny.hit.screen" ? "screen" : "minimap"));
+                    });
                 return _saveFind();
             });
         };

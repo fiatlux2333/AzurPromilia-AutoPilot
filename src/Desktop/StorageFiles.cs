@@ -76,6 +76,7 @@ internal static class StorageFiles
                 foreach (var (file, name) in DataFiles(root, skipped.Add, cancel))
                 {
                     string path = name.ToLowerInvariant();
+                    if (NotificationStore.Private(file.Name)) continue;
                     if (path == ".workbench.lock" || JournalFile(path) || BaseMap(path, file.Extension.ToLowerInvariant())) continue;
                     if (file.Length == 0 && path.StartsWith("webview2/", StringComparison.Ordinal) &&
                         path.EndsWith("/lock", StringComparison.Ordinal)) continue;
@@ -153,10 +154,10 @@ internal static class StorageFiles
     internal static bool ToolCacheFile(string name) => Regex.IsMatch(name, @"\Aapap-[0-9a-f]{32}\.cache\z");
 
     internal static HashSet<Item> Preview(string root, string scope, DateTimeOffset cutoff, string currentSession,
-        CancellationToken cancel, HashSet<string>? evidence = null)
+        CancellationToken cancel, HashSet<string>? evidence = null, Action? unverified = null)
     {
         var files = new HashSet<Item>();
-        Visit(root, scope, cutoff, currentSession, cancel, item => files.Add(item), evidence: evidence);
+        Visit(root, scope, cutoff, currentSession, cancel, item => files.Add(item), evidence: evidence, unverified: unverified);
         return files;
     }
 
@@ -177,7 +178,8 @@ internal static class StorageFiles
     }
 
     private static void Visit(string root, string scope, DateTimeOffset cutoff, string currentSession,
-        CancellationToken cancel, Action<Item> visit, Dictionary<string, Item>? expected = null, HashSet<string>? evidence = null)
+        CancellationToken cancel, Action<Item> visit, Dictionary<string, Item>? expected = null,
+        HashSet<string>? evidence = null, Action? unverified = null)
     {
         cancel.ThrowIfCancellationRequested();
         if (!LogRetention.ValidSession(currentSession)) return;
@@ -197,17 +199,25 @@ internal static class StorageFiles
             try
             {
                 var directory = new DirectoryInfo(Path.Combine(root, folder));
-                if (!Regular(directory)) continue;
-                var entries = scope == "cache" ? AtlasDownload.CompletedTiles(root, directory, cutoff.UtcDateTime, cancel)
-                    : directory.EnumerateFiles().Where(f => scope is "eggImages" or "eggJaImages"
-                        ? evidence?.Contains(f.FullName) == true : scope == "toolCache" ? ToolCacheFile(f.Name)
-                        : Allowed(folder, f.Name, f.LastWriteTimeUtc, currentSession));
+                if (!Regular(directory, unverified)) continue;
+
+                var entries = scope == "cache"
+                    ? AtlasDownload.CompletedTiles(root, directory, cutoff.UtcDateTime, cancel, unverified)
+                    : directory.EnumerateFiles();
                 foreach (var file in entries)
                 {
                     cancel.ThrowIfCancellationRequested();
                     try
                     {
-                        if (file.LastWriteTimeUtc >= cutoff.UtcDateTime || !Regular(file)) continue;
+                        bool allowed = scope switch
+                        {
+                            "cache" => true,
+                            "eggImages" or "eggJaImages" => evidence?.Contains(file.FullName) == true,
+                            "toolCache" => ToolCacheFile(file.Name),
+                            _ => Allowed(folder, file.Name, file.LastWriteTimeUtc, currentSession)
+                        };
+                        if (!allowed) continue;
+                        if (file.LastWriteTimeUtc >= cutoff.UtcDateTime || !Regular(file, unverified)) continue;
 
                         // Deny readers and writers through confirmation; allow deletion while the stream is still open.
                         using var stream = file.Open(FileMode.Open, FileAccess.Read, FileShare.Delete);
@@ -220,20 +230,32 @@ internal static class StorageFiles
                             previous.Bytes != bytes || previous.CreatedUtc != created || previous.WrittenUtc != written)) continue;
                         var hash = SHA256.HashDataAsync(stream, cancel).AsTask().GetAwaiter().GetResult();
                         cancel.ThrowIfCancellationRequested();
-                        if (Regular(file) && file.Length == bytes && file.LastWriteTimeUtc == written && file.CreationTimeUtc == created)
+                        if (Regular(file, unverified) && file.Length == bytes && file.LastWriteTimeUtc == written && file.CreationTimeUtc == created)
                             visit(new(file.FullName, bytes, created, written, Convert.ToHexString(hash)));
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { unverified?.Invoke(); }
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { unverified?.Invoke(); }
         }
     }
 
-    internal static bool Regular(FileSystemInfo entry)
+    internal static bool Regular(FileSystemInfo entry, Action? unverified = null)
     {
         entry.Refresh();
-        if (!entry.Exists || (entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System |
+        if (!entry.Exists)
+        {
+            // Exists suppresses access and I/O errors. Probe only to surface the error, never to authorize deletion.
+            if (unverified == null) return false;
+            try { _ = File.GetAttributes(entry.FullName); }
+            catch (Exception ex) when (entry is DirectoryInfo && (ex is FileNotFoundException or DirectoryNotFoundException))
+            {
+                return false;
+            }
+            unverified();
+            return false;
+        }
+        if ((entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System |
             FileAttributes.Hidden | FileAttributes.ReadOnly | FileAttributes.Offline)) != 0) return false;
         for (var parent = entry is FileInfo file ? file.Directory : ((DirectoryInfo)entry).Parent;
              parent != null; parent = parent.Parent)

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "capabilities": [
+    "codex.read",
+    "state.write"
+  ],
+  "view": {
+    "source": "codex",
+    "filters": [
+      "unowned",
+      "owned",
+      "unreached",
+      "needStarBond",
+      "normal",
+      "variant",
+      "watched"
+    ],
+    "sort": "missing"
+  }
+}

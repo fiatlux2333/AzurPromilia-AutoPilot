@@ -31,9 +31,7 @@ public sealed record CloudSurface(double Stamp, double X, double Y, double Width
 public static class CloudBrowser
 {
     public const string LobbyUrl = "https://azurpromilia.manjuu.com/cloudgame";
-    public static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(45);
     public static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(8);
-    public static readonly TimeSpan StreamTimeout = TimeSpan.FromSeconds(60);
 
     public static CloudPhase Parse(string? phase) => phase switch
     {

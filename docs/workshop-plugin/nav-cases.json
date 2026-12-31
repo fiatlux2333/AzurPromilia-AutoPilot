@@ -1,0 +1,21 @@
+[
+  ["capabilities", ["scene.read"], "community.permission"],
+  ["capabilities", ["nav.read", "task.patrol"], "community.permission"],
+  ["actions.near.nodes.check.mapId", "other", "community.schema"],
+  ["actions.near.nodes.check.mapVersion", "", "community.schema"],
+  ["actions.near.nodes.check.stableFrames", 1, "community.schema"],
+  ["actions.near.nodes.check.target.x", -0.001, "community.range"],
+  ["actions.near.nodes.check.target.y", 32769, "community.range"],
+  ["actions.near.nodes.check.target.x", false, "community.range"],
+  ["actions.near.nodes.check.target.radiusM", 0, "community.range"],
+  ["actions.near.nodes.check.target.radiusM", 5000.1, "community.range"],
+  ["actions.near.nodes.check.target.y", {"param":"missing"}, "community.schema"],
+  ["actions.near.nodes.check.target.z", 0, "community.schema"],
+  ["actions.near.nodes.check.target.radiusM", {"fn":"add","left":1,"right":2}, "community.schema"],
+  ["actions.near.parameters.radius.max", 5001, "community.range"],
+  ["actions.near.parameters.radius.min", 0, "community.range"],
+  ["actions.near.nodes.check.attempts", 4, "community.range"],
+  ["actions.near.nodes.check.onMismatch", "check", "community.graph"],
+  ["actions.locate.nodes.find.onMismatch", "unknown", "community.schema"],
+  ["actions.locate.nodes.find.onTimeout", "missing", "community.graph"]
+]

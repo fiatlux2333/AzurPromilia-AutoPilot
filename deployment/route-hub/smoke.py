@@ -67,3 +67,54 @@ pid=call(a,'next/packs','POST',files=files)['id']
 assert g.get(base+'/api/next/resources/'+pid+'/download').content==buf.getvalue()
 assert g.get(base+'/api/next/resources/'+pid+'/download?inline=true').content==buf.getvalue()
 print('ZIP OK')
+
+# One member must satisfy both map and purpose. Include both farm formats and single-line folders.
+farm = dict(line, name='城邦据点', purpose='farm_shiny', mapId='felis')
+mixed = dict(farm, name='城邦混合线路', purpose='farm_mixed', farmVersion=1,
+             points=[dict(p, pointId=str(i)) for i, p in enumerate(line['points'])])
+for title, routes, expected in [
+        ('山谷和城邦合集', [line, farm, mixed], ['巡航', '刷闪', '刷闪']),
+        ('城邦刷闪合集', [mixed] * 25, ['刷闪'] * 25),
+        ('单条巡航文件夹', [line], ['巡航'])]:
+    rid = call(u, root, 'POST', json=dict(title=title, routes=routes, folder=True))['id']
+    item = next(x for x in call(g, root)['items'] if x['id'] == rid)
+    assert item['kind'] == 'folder' and [l['type'] for l in item['lines']] == expected
+    assert [l['map'] for l in item['lines']] == [r['mapId'] for r in routes]
+print('route categories OK')
+
+if call(g, root).get('community'):
+    from pathlib import Path
+    from community_pack import build, docs
+    assert not call(g, root)['canSubmitPlugin'] and not call(u, root)['canSubmitPlugin']
+    assert call(a, root)['canSubmitPlugin']
+    prefix = 'next/plugins/'
+    assert call(g, prefix + 'catalog') == {'packages': [], 'blocked': []}
+    call(g, prefix + 'submissions', code=401)
+    assert not call(u, prefix + 'submissions')['canSubmit']
+    # Use an isolated package identifier with an actual minimum host, not the local-only template.
+    import tempfile, shutil
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp) / 'check'
+        shutil.copytree(docs() / 'reward-check', folder)
+        manifest = folder / 'manifest.json'
+        body = json.loads(manifest.read_bytes())
+        body.update(id='smoke.rewards', minHost='0.1.0')
+        manifest.write_text(json.dumps(body), encoding='utf8')
+        package = build(folder)
+    files = {'file': ('rewards.zip', package)}
+    call(u, prefix + 'submit', 'POST', 403, files=files)
+    submitted = call(a, prefix + 'submit', 'POST', files=files)
+    sha = submitted['digest']
+    assert sha == hashlib.sha256(package).hexdigest() and submitted['state'] == 'pending'
+    assert call(a, prefix + 'inspect/' + sha)['current']['manifest']['id'] == 'smoke.rewards'
+    call(g, prefix + 'download/' + sha, code=404)
+    call(u, prefix + 'review/' + sha, 'POST', 403, json={'state': 'approved'})
+    call(a, prefix + 'review/' + sha, 'POST', json={'state': 'approved'})
+    assert call(g, prefix + 'catalog')['packages'][0]['digest'] == sha
+    assert g.get(base + '/api/' + prefix + 'download/' + sha, timeout=15).content == package
+    call(a, prefix + 'review/' + sha, 'POST', json={'state': 'withdrawn', 'reason': 'smoke'})
+    assert not call(g, prefix + 'catalog')['packages']
+    call(a, prefix + 'review/' + sha, 'POST', json={'state': 'blocked', 'reason': 'smoke'})
+    assert call(g, prefix + 'catalog')['blocked'][0]['digest'] == sha
+    call(g, prefix + 'download/' + sha, code=404)
+    print('plugin admin, submission, approval, download, withdrawal and block OK')

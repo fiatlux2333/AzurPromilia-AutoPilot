@@ -122,7 +122,8 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
     }
 
     // A battle alert has its own evidence budget. It never enters the triangulation survey.
-    public Task EncounterAsync(Frame frame, PixelRect region, IconHit hit, WorldPoint? position, int goal, string track)
+    public Task EncounterAsync(Frame frame, PixelRect region, IconHit hit, WorldPoint? position, int goal, string track,
+        Action<long>? saved)
     {
         var now = DateTimeOffset.Now;
         if (position is { } p && !atlas.Contains(p)) position = null;
@@ -161,7 +162,7 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
             finally
             {
                 journal.RecordDiscovery(KiboResources.Origin(runId), hit.Kind, position ?? default,
-                    atlas.Id, detail, 0, proof, now);
+                    atlas.Id, detail, 0, proof, now, inserted: saved);
             }
         });
     }

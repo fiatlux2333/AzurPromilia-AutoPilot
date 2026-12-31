@@ -188,13 +188,25 @@ internal sealed partial class Workbench
 
     private bool CodexActive => !_codexTask.IsCompleted;
 
+    private CancellationTokenRegistration ClaimCodex(long runId, CancellationToken cancel)
+    {
+        // Takeover cancels under the same lock before it waits for the release revision.
+        lock (_control)
+        {
+            cancel.ThrowIfCancellationRequested();
+            _device.Claim(runId);
+            return cancel.Register(() => _device.Revoke(runId));
+        }
+    }
+
     private CodexStateDto StartCodex(bool farm, int intent)
     {
         lock (_control)
         {
-            if (_closed || intent != _intent) throw new DataError("error.cancelled");
+            if (_closed || intent != _intent || _pendingCodex != (farm ? "codexFarmStart" : "codexScanStart", intent))
+                throw new DataError("error.cancelled");
             if (_interactive) throw new DataError("session.hideFirst");
-            if (CodexActive || _installingOcr || _engine.Active || !_engine.WhenStopped().IsCompleted)
+            if (!SessionIdle)
                 throw new DataError("settings.running");
             var dev = _settings.Device;
             if (_cloud is null)
@@ -381,15 +393,12 @@ internal sealed partial class Workbench
     private async Task RunCodexScanAsync(DeviceOptions dev, CancellationToken cancel)
     {
         long runId = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        bool claimed = false;
+        CancellationTokenRegistration release = default;
         try
         {
             string locale = string.IsNullOrWhiteSpace(_settings.GameLocale) ? "zh-CN" : _settings.GameLocale;
             string engine = string.IsNullOrWhiteSpace(_settings.OcrEngine) ? "onnx" : _settings.OcrEngine;
-            cancel.ThrowIfCancellationRequested();
-            _device.Claim(runId);
-            claimed = true;
-            using var release = cancel.Register(() => _device.Revoke(runId));
+            release = ClaimCodex(runId, cancel);
             cancel.ThrowIfCancellationRequested();
 
             CodexLog(string.Format(Program.Text("codex.message7"), engine));
@@ -573,7 +582,8 @@ internal sealed partial class Workbench
         }
         finally
         {
-            if (claimed) _device.Revoke(runId);
+            if (release != default) _device.Revoke(runId);
+            release.Dispose();
         }
     }
 

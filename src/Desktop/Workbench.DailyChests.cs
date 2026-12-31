@@ -38,6 +38,8 @@ internal sealed partial class Workbench
             "dailyChests.review" => "chest_review",
             "dailyChests.sweepCenter" => "sweep_center",
             "dailyChests.sweepEmpty" => "sweep_empty",
+            "smelt.unconfirmed" or "home.timeout" or "hatch.scrollFailed" or "seed.unconfirmed" or
+                "mill.selectTimeout" or "mill.qualityTimeout" or "mill.quantityTimeout" => "home_unconfirmed",
             _ => null
         };
         if (reason == null) return;

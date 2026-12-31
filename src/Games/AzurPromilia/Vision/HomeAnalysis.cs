@@ -549,38 +549,15 @@ internal sealed partial class ScreenAnalysis
 
     private void Eggs()
     {
-        var grid = Area("eggGrid");
-        for (int i = 0; i < 25; i++)
-        {
-            int x = grid.X + Px(64 + 127 * (i % 5)), y = grid.Y + Px(74 + 148.5 * (i / 5));
-            int marks = 0, shell = 0, active = 0, waiting = 0, halo = 0;
-            for (int dx = -12; dx <= 12; dx += 2)
-            for (int dy = -12; dy <= 12; dy += 2)
-            {
-                var (r, g, b) = ColorAt(x + Px(30 + dx), y + Px(-37 + dy));
-                if (Math.Min(r, Math.Min(g, b)) < 182 || Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) > 35) marks++;
-                (r, g, b) = ColorAt(x + Px(dx), y + Px(dy));
-                if (Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) > 48) shell++;
-            }
-            for (int dx = -32; dx <= 32; dx += 2)
-            for (int dy = 26; dy <= 40; dy += 2)
-            {
-                var (r, g, b) = ColorAt(x + Px(dx), y + Px(dy));
-                if (g > r + 12 && g > b + 30 && g > 140) active++;
-                if (r > 215 && g is > 138 and < 205 && b < 120) waiting++;
-            }
-            for (int dx = -14; dx <= 14; dx++)
-            for (int dy = -43; dy <= -33; dy++)
-            {
-                var (r, g, b) = ColorAt(x + Px(dx), y + Px(dy));
-                if (r > 235 && g > 208 && b < 205 && r - b > 36) halo++;
-            }
-            var point = PointAt(x, y);
-            if (marks >= 9) hits["marked" + i] = point;
-            if (active >= 100) hits["activeEgg" + i] = point;
-            else if (waiting >= 85) hits["waitingEgg" + i] = point;
-            else if (marks < 9 && shell > 45) hits["egg" + i] = point;
-            if (halo >= 30) hits["selectedEgg" + i] = point;
-        }
+        var area = Area("eggGrid");
+        if (area.Width == 0) return;
+        var grid = hits["eggGrid"] = area with { Height = Px(5 * EggPitch) };
+        int bottom = content.Y + Px(934);
+        bool scrolling = ScrollThumb("egg", content.Center.X + Px(240.75), content.Y + Px(192), bottom, Px(16), Px(4), out bool blank);
+        ReadEggRows(grid, bottom);
+        // An aligned single page needs an empty track as well as an uninterrupted grid.
+        if (!scrolling && blank && hits.TryGetValue("eggRow0", out var row) &&
+            Math.Abs(row.Center.Y - grid.Y - Px(72)) <= Px(10) && !hits.ContainsKey("eggGap"))
+            hits["eggTop"] = hits["eggBottom"] = grid;
     }
 }

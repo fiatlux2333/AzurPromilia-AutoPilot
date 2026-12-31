@@ -8,6 +8,9 @@ public sealed record JobPlan(string Name, string MapId, Func<string> Snapshot, b
     public Func<long, CancellationToken, Task>? ReviewBatch { get; init; }
     public string? ArchiveVersion { get; init; }
 
+    public static Job[] SelectBatch(Job[] jobs, int first, int? count) =>
+        jobs.AsSpan(first, count ?? (jobs.Length - first)).ToArray();
+
     // The original selection includes lines skipped by yesterday's resume filter.
     public static int? RestartIndex(Job[] jobs, int first, int index, DateOnly started, DateTimeOffset now)
     {

@@ -26,7 +26,11 @@ public static class AtlasDownload
 
     public static IEnumerable<string> TileFolders => Catalog.Select(map => $"cache/tiles/{map.Key}");
 
-    public static FileInfo[] CompletedTiles(string root, DirectoryInfo folder, DateTime cutoffUtc, CancellationToken cancel)
+    public static FileInfo[] CompletedTiles(string root, DirectoryInfo folder, DateTime cutoffUtc, CancellationToken cancel) =>
+        CompletedTiles(root, folder, cutoffUtc, cancel, null);
+
+    public static FileInfo[] CompletedTiles(string root, DirectoryInfo folder, DateTime cutoffUtc, CancellationToken cancel,
+        Action? unverified)
     {
         var map = Catalog.Single(m => m.Key == folder.Name);
         var tiles = folder.EnumerateFiles("*.png").Where(f => int.TryParse(Path.GetFileNameWithoutExtension(f.Name), out int n)
@@ -55,6 +59,8 @@ public static class AtlasDownload
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or DataError or System.Text.Json.JsonException or OpenCVException)
         {
+            // A missing base map is normal for an unfinished download. Count a failed check once per directory.
+            if (e is not (FileNotFoundException or DirectoryNotFoundException)) unverified?.Invoke();
             return [];
         }
 

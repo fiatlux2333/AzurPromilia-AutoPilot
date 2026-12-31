@@ -80,9 +80,10 @@ internal static partial class Program
                 FarmGuard.AfterFight(FightExit.TimedOut, cleared, 1) == FollowUp.Leave,
                 "leash and timeout end this S search even if a previous fight cleared");
         Check(FarmGuard.AfterFight(FightExit.Cleared, 1, 0) == FollowUp.Residual &&
-            FarmGuard.AfterFight(FightExit.NoTarget, 1, 2) == FollowUp.Residual &&
+            FarmGuard.AfterFight(FightExit.NoTarget, 1, 1) == FollowUp.Residual &&
+            FarmGuard.AfterFight(FightExit.NoTarget, 1, 2) == FollowUp.Leave &&
             FarmGuard.AfterFight(FightExit.LostTarget, 1, 1) == FollowUp.Residual,
-            "after a clear S checks residual locks instead of starting another full turn");
+            "a past clear cannot override the separate consecutive miss limit");
         Check(FarmGuard.SlotWidth(64, 9) == 204 && FarmGuard.SlotWidth(7, 5) == 123 &&
             FarmGuard.SlotWidth(7, 5) >= FarmGuard.CloseWidth && FarmGuard.SlotWidth(90, 4) < FarmGuard.CloseWidth &&
             FarmGuard.SlotWidth(150, 5) == 150, "red fill is not the approach distance");
@@ -333,12 +334,7 @@ internal static partial class Program
             !FarmGuard.LaunchFix(1501, 1000, 1000) && !FarmGuard.LaunchFix(1000, 1001, 1000),
             "launch requires a recent position from this mount attempt, never the previous leg");
         var settle = new LandingSettle();
-        Check(FarmGuard.RetryLaunch(1, 4600, 4550, 1000, true) &&
-            !FarmGuard.RetryLaunch(2, 4600, 4550, 1000, true) &&
-            !FarmGuard.RetryLaunch(1, 4600, 4550, 1000, false) &&
-            !FarmGuard.RetryLaunch(1, 4600, 4499, 1000, true) &&
-            !FarmGuard.RetryLaunch(1, 5200, 4600, 1000, true) &&
-            !FarmGuard.RetryLaunch(1, 5700, 5650, 1000, true), "one launch retry only on recent ground evidence");
+        CheckLaunchWindow();
         LandingDecision At(long ms, bool mounted = true, bool visible = true) =>
             settle.Observe(ms, ms, visible, mounted);
         Check(At(0) == LandingDecision.Dismount && At(770) == LandingDecision.Wait &&
@@ -385,6 +381,16 @@ internal static partial class Program
         Check(LockSweep.Decide(4, 290, false, false, false, 0, cameraReady: true) == SweepDecision.Turn &&
             LockSweep.Decide(4, 290, false, false, false, 0) == SweepDecision.Empty,
             "only verify the last turn when its movement can be measured, never request a fifth probe");
+        Check(LockSweep.AfterTurn(0, false, 109, true) == SweepDecision.Wait &&
+            LockSweep.AfterTurn(3, false, 110, true) == SweepDecision.Turn &&
+            LockSweep.AfterTurn(-4, true, 110, true) == SweepDecision.Engage &&
+            LockSweep.AfterTurn(88, true, 110, true) == SweepDecision.Probe,
+            "retry a blocked camera once, then engage only if the live view stayed pinned");
+        Check(LockSweep.AfterTurn(0, true, 110, false) == SweepDecision.Wait &&
+            LockSweep.AfterTurn(0, true, 2000, false) == SweepDecision.Frozen &&
+            LockSweep.AfterTurn(40, false, 120, true) == SweepDecision.Turn &&
+            LockSweep.AfterTurn(50, true, 120, true) == SweepDecision.Probe,
+            "a frozen image cannot confirm a lock and a partial turn is corrected at most once");
         Check(LockSweep.Decide(4, 360, false, false, false, 0, sinceStar: 110) == SweepDecision.Wait &&
             LockSweep.Decide(4, 420, true, false, false, 0, sinceStar: 170) == SweepDecision.Engage &&
             LockSweep.Decide(4, 491, false, false, false, 0, sinceStar: 241) == SweepDecision.Empty,
@@ -463,23 +469,7 @@ internal static partial class Program
         Check(Probe(7999) == LockAction.Wait && Probe(8000) == LockAction.Probe &&
             Probe(9999) == LockAction.Wait && Probe(10000) == LockAction.Probe,
             "Interrupted observation shifts both remaining probes");
-        var gap = new CombatGap();
-        Check(!gap.Expired(100) && !gap.Expired(1874) && gap.Reset(3000) == 2900,
-            "a 1774 ms cinematic must not exhaust the combat observation budget");
-        Check(!gap.Active && !gap.Expired(8000) && !gap.Expired(13999) && gap.Expired(14000),
-            "a continuous six-second loss requires review");
-        gap.Restart();
-        Check(!gap.Expired(90000) && gap.MissingMs(90000) == 0, "resume starts a fresh observation window");
-        for (int i = 0; i < 3; i++)
-        {
-            long start = 90000 + i * 6000;
-            Check(!gap.Expired(start) && !gap.Expired(start + 5000) && gap.Reset(start + 5000) == 5000,
-                "normal animations credit only the current missing interval");
-        }
-        Check(!gap.Expired(108000) && !gap.Expired(112999) && gap.Expired(113000),
-            "short HUD recoveries cannot extend combat indefinitely");
-        gap.Restart();
-        Check(!gap.Active && gap.MissingMs(200000) == 0, "a new encounter does not inherit previous losses");
+        CheckFarmObservation();
         Check(FarmGuard.Target(false, true, 8, 1199) == TargetState.Wait &&
             FarmGuard.Target(false, true, 8, 1200) == TargetState.Rescan,
             "lingering combo without a visible target requires a scan, not a kill or a chase");

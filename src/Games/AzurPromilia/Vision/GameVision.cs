@@ -1,10 +1,25 @@
 using Apap.Core;
+using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
 public sealed partial class GameVision : IDisposable
 {
+    // Shared by offline diagnostics only. A still image never owns a capture or input endpoint.
+    public static Frame Photograph(byte[] data)
+    {
+        using var image = Cv2.ImDecode(data, ImreadModes.Color);
+        if (image.Empty()) throw new InvalidDataException("vision.image");
+        int stride = checked(image.Width * 4);
+        var bytes = new byte[checked(stride * image.Height)];
+        using var target = Mat.FromPixelData(image.Height, image.Width, MatType.CV_8UC4, bytes);
+        Cv2.CvtColor(image, target, ColorConversionCodes.BGR2BGRA);
+        return new Frame(0, 0, 0, image.Width, image.Height, stride, bytes,
+            new PixelRect(0, 0, image.Width, image.Height), CaptureMode.Auto, pooled: false);
+    }
+
     private readonly ScreenRules rules;
+    internal HudProfile WideHud { get; }
     internal bool Fury(Frame frame) => rules.Areas.TryGetValue("bossFury", out var zone) &&
         BossBar.Fury(frame, zone.Bounds(frame.Content), out _, out _, out _);
     private readonly ReadText readText;
@@ -35,6 +50,7 @@ public sealed partial class GameVision : IDisposable
         PageGraph? graph = null, string ocrEngine = "onnx")
     {
         rules = ScreenRules.Load(visualRoot, locale);
+        WideHud = rules.Hud with { ArcDeg = 98 };
         string arrowFile = Path.Combine(visualRoot, "..", "icons", "common", "player-arrow.png");
         if (!File.Exists(arrowFile))
             arrowFile = Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "icons", "common", "player-arrow.png");
@@ -81,14 +97,14 @@ public sealed partial class GameVision : IDisposable
 
     public async ValueTask<Scene> ObserveAsync(Frame frame, string? previousPage, string? targetPage,
         CancellationToken token, TeleportRead detail = TeleportRead.None, bool probeRevive = false, bool millLocal = false,
-        bool pendingCard = false, bool farm = false, bool stationaryProbe = false)
+        bool pendingCard = false, bool farm = false, bool stationaryProbe = false, bool readEgg = true)
     {
         token.ThrowIfCancellationRequested();
         bool local = millLocal && previousPage == "ap.mill" && targetPage == "ap.mill" && !probeRevive;
         if (!local) millLabels.Clear();
         using var analysis = new ScreenAnalysis(frame, rules, readText, LocalReader, ocrEngine, graph, local ? millLabels : null, arrows);
         return await analysis.RecognizeAsync(previousPage, targetPage, token, detail, probeRevive, pendingCard,
-            farm || probeRevive ? Revival : null, stationaryProbe, farm).ConfigureAwait(false);
+            farm || probeRevive ? Revival : null, stationaryProbe, farm, readEgg).ConfigureAwait(false);
     }
 
     public (bool Locked, bool Combo)? ReadCombat(Frame frame) => CombatMarks.Read(frame, rules);
@@ -108,7 +124,7 @@ public sealed partial class GameVision : IDisposable
         // Recheck the wider arc seen in the recorded HUD before accepting an outlier.
         if (scene.CameraDeg is double direct &&
             (registered == null || Math.Abs(Geometry.Turn(direct, registered.Value.Angle)) <= 12)) return direct;
-        var wide = Compass.Camera(frame, mini, rules.Hud with { ArcDeg = 98 });
+        var wide = Compass.Camera(frame, mini, WideHud);
         if (wide is double alternate && (registered == null ||
             Math.Abs(Geometry.Turn(alternate, registered.Value.Angle)) <= 12)) return alternate;
         return scene.CameraDeg is double primary && wide is double other &&

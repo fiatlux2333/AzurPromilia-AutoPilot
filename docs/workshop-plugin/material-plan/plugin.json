@@ -1,0 +1,301 @@
+{
+  "schemaVersion": 1,
+  "capabilities": [
+    "state.write"
+  ],
+  "presets": true,
+  "actions": {
+    "plan": {
+      "label": "补齐材料",
+      "sources": [
+        "manual"
+      ],
+      "parameters": {
+        "goal": {
+          "type": "integer",
+          "label": "目标数量",
+          "min": 1,
+          "max": 100000,
+          "default": 120
+        },
+        "owned": {
+          "type": "integer",
+          "label": "已有数量",
+          "min": 0,
+          "max": 100000,
+          "default": 27
+        },
+        "rate": {
+          "type": "integer",
+          "label": "每轮获得",
+          "min": 1,
+          "max": 1000,
+          "default": 8
+        },
+        "minutes": {
+          "type": "integer",
+          "label": "每轮用时（分钟）",
+          "min": 1,
+          "max": 120,
+          "default": 3
+        },
+        "double": {
+          "type": "boolean",
+          "label": "双倍掉落",
+          "default": false
+        }
+      },
+      "outputs": {
+        "missing": "integer",
+        "runs": "integer",
+        "minutes": "integer"
+      },
+      "outputLabels": {
+        "missing": "材料缺口",
+        "runs": "至少刷取（轮）",
+        "minutes": "预计耗时（分钟）"
+      },
+      "entry": "check",
+      "nodes": {
+        "check": {
+          "op": "branch",
+          "condition": {
+            "fn": "gte",
+            "left": {
+              "param": "owned"
+            },
+            "right": {
+              "param": "goal"
+            }
+          },
+          "onTrue": "done",
+          "onFalse": "bonus"
+        },
+        "done": {
+          "op": "finish",
+          "status": "success",
+          "values": {
+            "missing": 0,
+            "runs": 0,
+            "minutes": 0
+          }
+        },
+        "bonus": {
+          "op": "branch",
+          "condition": {
+            "param": "double"
+          },
+          "onTrue": "doubled",
+          "onFalse": "normal"
+        },
+        "normal": {
+          "op": "finish",
+          "status": "success",
+          "values": {
+            "missing": {
+              "fn": "sub",
+              "left": {
+                "param": "goal"
+              },
+              "right": {
+                "param": "owned"
+              }
+            },
+            "runs": {
+              "fn": "ceilDiv",
+              "left": {
+                "fn": "sub",
+                "left": {
+                  "param": "goal"
+                },
+                "right": {
+                  "param": "owned"
+                }
+              },
+              "right": {
+                "fn": "mul",
+                "left": {
+                  "param": "rate"
+                },
+                "right": 1
+              }
+            },
+            "minutes": {
+              "fn": "mul",
+              "left": {
+                "fn": "ceilDiv",
+                "left": {
+                  "fn": "sub",
+                  "left": {
+                    "param": "goal"
+                  },
+                  "right": {
+                    "param": "owned"
+                  }
+                },
+                "right": {
+                  "fn": "mul",
+                  "left": {
+                    "param": "rate"
+                  },
+                  "right": 1
+                }
+              },
+              "right": {
+                "param": "minutes"
+              }
+            }
+          }
+        },
+        "doubled": {
+          "op": "finish",
+          "status": "success",
+          "values": {
+            "missing": {
+              "fn": "sub",
+              "left": {
+                "param": "goal"
+              },
+              "right": {
+                "param": "owned"
+              }
+            },
+            "runs": {
+              "fn": "ceilDiv",
+              "left": {
+                "fn": "sub",
+                "left": {
+                  "param": "goal"
+                },
+                "right": {
+                  "param": "owned"
+                }
+              },
+              "right": {
+                "fn": "mul",
+                "left": {
+                  "param": "rate"
+                },
+                "right": 2
+              }
+            },
+            "minutes": {
+              "fn": "mul",
+              "left": {
+                "fn": "ceilDiv",
+                "left": {
+                  "fn": "sub",
+                  "left": {
+                    "param": "goal"
+                  },
+                  "right": {
+                    "param": "owned"
+                  }
+                },
+                "right": {
+                  "fn": "mul",
+                  "left": {
+                    "param": "rate"
+                  },
+                  "right": 2
+                }
+              },
+              "right": {
+                "param": "minutes"
+              }
+            }
+          }
+        }
+      }
+    },
+    "budget": {
+      "label": "按轮数估算",
+      "sources": [
+        "manual"
+      ],
+      "parameters": {
+        "goal": {
+          "type": "integer",
+          "label": "目标数量",
+          "min": 1,
+          "max": 100000,
+          "default": 120
+        },
+        "owned": {
+          "type": "integer",
+          "label": "已有数量",
+          "min": 0,
+          "max": 100000,
+          "default": 27
+        },
+        "rate": {
+          "type": "integer",
+          "label": "每轮获得",
+          "min": 1,
+          "max": 1000,
+          "default": 8
+        },
+        "rounds": {
+          "type": "integer",
+          "label": "计划刷取（轮）",
+          "min": 0,
+          "max": 10000,
+          "default": 10
+        }
+      },
+      "outputs": {
+        "stock": "integer",
+        "enough": "boolean"
+      },
+      "outputLabels": {
+        "stock": "预计持有",
+        "enough": "可以达标"
+      },
+      "entry": "estimate",
+      "nodes": {
+        "estimate": {
+          "op": "finish",
+          "status": "success",
+          "values": {
+            "stock": {
+              "fn": "add",
+              "left": {
+                "param": "owned"
+              },
+              "right": {
+                "fn": "mul",
+                "left": {
+                  "param": "rate"
+                },
+                "right": {
+                  "param": "rounds"
+                }
+              }
+            },
+            "enough": {
+              "fn": "gte",
+              "left": {
+                "fn": "add",
+                "left": {
+                  "param": "owned"
+                },
+                "right": {
+                  "fn": "mul",
+                  "left": {
+                    "param": "rate"
+                  },
+                  "right": {
+                    "param": "rounds"
+                  }
+                }
+              },
+              "right": {
+                "param": "goal"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -15,7 +15,8 @@ internal sealed partial class Workbench
     {
         if (!UidMask.Enabled || _cloud != null) return null;
         using var frame = _local.Acquire();
-        var id = frame?.WindowId ?? OverlayWindow.ForegroundTarget(_settings.Device);
+        var id = frame?.WindowId ?? (CodexActive && _local.Status is { WindowId: not 0 } status
+            ? status.WindowId : OverlayWindow.ForegroundTarget(_settings.Device));
         if (OverlayWindow.Bounds(id) is not { } client) return null;
         if (frame is { Content.Width: > 0 } && frame.Width == client.Width && frame.Height == client.Height)
             client = frame.Content with { X = client.X + frame.Content.X, Y = client.Y + frame.Content.Y };
@@ -83,7 +84,8 @@ internal sealed class UidOverlay(Workbench workspace)
 
         void Place()
         {
-            if (!OverlayWindow.Place(_handle, area, through: true)) throw new DataError("settings.uidOverlayFailed");
+            if (!OverlayWindow.Place(_handle, area, through: true, verifyThrough: true))
+                throw new DataError("settings.uidOverlayFailed");
         }
     }
 }

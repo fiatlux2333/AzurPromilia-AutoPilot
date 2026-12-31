@@ -13,7 +13,7 @@ esbuild.buildSync({
   legalComments: 'inline',
   outfile: 'site/hub.js',
 })
-const css = ['../../web/src/theme.css', '../../web/src/skins.css', 'hub.css']
+const css = ['../../web/src/theme.css', '../../web/src/skins.css', 'hub.css', 'route-labels.css']
   .map((f) => fs.readFileSync(f, 'utf8'))
   .join('\n')
   .replace(/url\('\.\/\w+\.svg'\)/g, 'none')

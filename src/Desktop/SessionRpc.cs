@@ -121,6 +121,51 @@ internal sealed partial class SessionRpc : IAsyncDisposable
     private long _specialAlertAt;
     internal long SpecialAlertAt => Volatile.Read(ref _specialAlertAt);
     private sealed record Result(byte[] Bytes, string? Type = null);
+    internal (string Game, string Launcher)? ApprovedClients { get; set; }
+    private readonly Lock _clientGate = new();
+    private CancellationTokenSource? _clientClose;
+    private volatile bool _clientPaused;
+    internal void AllowClientClose() => _clientPaused = false;
+
+    internal void PauseClientClose()
+    {
+        _clientPaused = true;
+        CancelClientClose();
+    }
+
+    internal void CancelClientClose()
+    {
+        lock (_clientGate) _clientClose?.Cancel();
+    }
+
+    private async Task CloseMainClients(long id, byte[] data)
+    {
+        using var close = CancellationTokenSource.CreateLinkedTokenSource(_end.Token);
+        lock (_clientGate)
+        {
+            _clientClose?.Cancel();
+            _clientClose = close;
+        }
+        string? error = null;
+        try
+        {
+            var requested = JsonSerializer.Deserialize<DesktopClients>(data);
+            if (_clientPaused || requested == null || Volatile.Read(ref _closing) != 0) throw new DataError("error.cancelled");
+            if (ApprovedClients is not { } paths) throw new DataError("session.pathsChanged");
+            long now = Environment.TickCount64;
+            if (requested.Check(paths, Epoch, now) is { } reason) throw new DataError(reason);
+            close.CancelAfter(TimeSpan.FromMilliseconds(requested.Until - now));
+            // Never use paths supplied over the pipe as process targets.
+            await Task.Run(() => GameDevice.CloseSessionClients(paths.Game, paths.Launcher, close.Token), close.Token);
+        }
+        catch (OperationCanceledException) when (close.IsCancellationRequested) { error = "error.cancelled"; }
+        catch (DataError failure) { error = failure.Key; }
+        catch (Exception failure) when (failure is not OutOfMemoryException) { error = "session.closeFailed"; }
+        finally { lock (_clientGate) if (_clientClose == close) _clientClose = null; }
+        if (_end.IsCancellationRequested || Volatile.Read(ref _closing) != 0) return;
+        try { await Ask("clientsClosed", new { id, error }); }
+        catch (Exception failure) { Break(failure); }
+    }
 
     private static async Task Write<T>(Stream pipe, T value, CancellationToken token)
     {
@@ -142,6 +187,7 @@ internal sealed partial class SessionRpc : IAsyncDisposable
 
     private async Task Receive(Stream source)
     {
+        long closingClients = 0;
         try
         {
             while (true)
@@ -150,6 +196,17 @@ internal sealed partial class SessionRpc : IAsyncDisposable
                 if (header.Length is < 0 or > MaxPayload) throw new InvalidDataException();
                 byte[] bytes = new byte[header.Length];
                 await source.ReadExactlyAsync(bytes, _end.Token);
+                // Negative IDs are worker requests. Keep receiving cancellation and normal RPC replies.
+                if (header.Id < 0 && source == _pipe)
+                {
+                    if (header.Type == "closeClients" && header.Id < closingClients)
+                    {
+                        closingClients = header.Id;
+                        _ = CloseMainClients(header.Id, bytes);
+                    }
+                    else if (header.Type == "cancelClose" && header.Id == closingClients) CancelClientClose();
+                    continue;
+                }
                 if (!_pending.TryRemove(header.Id, out var waiter)) continue;
                 if (header.SpecialAlertAt > 0) Volatile.Write(ref _specialAlertAt, header.SpecialAlertAt);
                 if (header.Error != null) waiter.TrySetException(new DataError(header.Error));
@@ -216,6 +273,7 @@ internal sealed partial class SessionRpc : IAsyncDisposable
     private void Interrupt(byte signal, long id = 0)
     {
         Interlocked.Increment(ref _epoch);
+        CancelClientClose();
         _ = Signal(signal, id);
         EpochChanged?.Invoke();
     }

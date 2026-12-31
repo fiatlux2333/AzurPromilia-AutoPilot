@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "capabilities": ["scene.read"],
+  "actions": {
+    "locate": {
+      "label": "识别当前页面",
+      "sources": ["manual"],
+      "parameters": {
+        "waitMs": { "type": "integer", "label": "单次等待（毫秒）", "min": 1000, "max": 10000, "default": 3000 }
+      },
+      "outputs": { "world": "boolean", "menu": "boolean", "map": "boolean" },
+      "outputLabels": { "world": "大世界", "menu": "游戏菜单", "map": "地图页" },
+      "entry": "locate",
+      "nodes": {
+        "locate": {
+          "op": "scene.select",
+          "routes": { "ap.world": "world", "ap.menu": "menu", "ap.map": "map", "ap.region": "map" },
+          "stableFrames": 2,
+          "timeoutMs": { "param": "waitMs" },
+          "attempts": 2,
+          "onTimeout": "unknown"
+        },
+        "world": { "op": "finish", "status": "success", "values": { "world": true, "menu": false, "map": false } },
+        "menu": { "op": "finish", "status": "success", "values": { "world": false, "menu": true, "map": false } },
+        "map": { "op": "finish", "status": "success", "values": { "world": false, "menu": false, "map": true } },
+        "unknown": { "op": "finish", "status": "partial", "values": { "world": false, "menu": false, "map": false } }
+      }
+    },
+    "back": {
+      "label": "等待手动返回大世界",
+      "sources": ["manual"],
+      "parameters": {
+        "returnMs": { "type": "integer", "label": "单次返回等待（毫秒）", "min": 1000, "max": 10000, "default": 6000 }
+      },
+      "outputs": { "ready": "boolean", "returned": "boolean" },
+      "outputLabels": { "ready": "已确认大世界", "returned": "观察到从菜单或地图返回" },
+      "entry": "start",
+      "nodes": {
+        "start": {
+          "op": "scene.select",
+          "routes": { "ap.world": "already", "ap.menu": "watch", "ap.map": "watch", "ap.region": "watch" },
+          "stableFrames": 2, "timeoutMs": 5000, "attempts": 2, "onTimeout": "unknown"
+        },
+        "watch": {
+          "op": "scene.wait", "page": "ap.world", "stableFrames": 2,
+          "timeoutMs": { "param": "returnMs" }, "attempts": 2, "onMatch": "returned", "onTimeout": "unknown"
+        },
+        "already": { "op": "finish", "status": "success", "values": { "ready": true, "returned": false } },
+        "returned": { "op": "finish", "status": "success", "values": { "ready": true, "returned": true } },
+        "unknown": { "op": "finish", "status": "partial", "values": { "ready": false, "returned": false } }
+      }
+    }
+  }
+}

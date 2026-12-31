@@ -25,6 +25,7 @@ public sealed partial class GameDevice : IGameDevice
     private readonly InputLoop _input;
     private readonly Thread _worker;
     private volatile DeviceOptions _options = new();
+    private volatile string? _expectedClient;
     private volatile DeviceStatus _status = new();
     private volatile bool _shutdown;
     private volatile bool _previewOnly;
@@ -99,7 +100,10 @@ public sealed partial class GameDevice : IGameDevice
 
     public void ConfigureShortcuts(string[] names, Action<int, long> pressed) => _input.ConfigureShortcuts(names, pressed);
 
-    public void Configure(DeviceOptions options, bool previewOnly = false, bool overlayOnly = false)
+    public void Configure(DeviceOptions options, bool previewOnly = false, bool overlayOnly = false) =>
+        Configure(options, null, previewOnly, overlayOnly);
+
+    public void Configure(DeviceOptions options, string? expectedClient, bool previewOnly = false, bool overlayOnly = false)
     {
         lock (_slot)
         {
@@ -107,7 +111,8 @@ public sealed partial class GameDevice : IGameDevice
             _previewOnly = previewOnly;
             if (_overlayOnly && !overlayOnly) _changed.Set();
             _overlayOnly = overlayOnly;
-            if (ReferenceEquals(_options, options) || _options == options) return;
+            if (_expectedClient == expectedClient && _options == options) return;
+            _expectedClient = expectedClient;
             _options = options with { };
             _input.Configure(options);
             _latest?.Dispose();
@@ -138,7 +143,23 @@ public sealed partial class GameDevice : IGameDevice
     public Task WaitForReleaseAsync(CancellationToken token) => _input.WaitForReleaseAsync(token);
     public void Revoke(long runId) => _input.Revoke(runId);
     public void Send(long runId, InputAction action) => _input.Send(runId, action);
-    public bool FocusWindow() => WindowTarget.TryFocus(_options);
+    public bool FocusWindow()
+    {
+        var options = _options;
+        if (_expectedClient is not { } path) return WindowTarget.TryFocus(options);
+        if (!WindowTarget.TryMeasure(WindowTarget.Find(options), out var client) || !MatchesTarget(client, path)) return false;
+        return WindowTarget.TryFocus(options with { WindowId = client.Handle, ProcessName = "" });
+    }
+
+    private static bool MatchesTarget(Client client, string path)
+    {
+        try
+        {
+            return ProcessIdToSessionId((uint)Environment.ProcessId, out uint session) &&
+                MatchesLocalClient(client.ProcessId, path, (int)session) && WindowTarget.IsOriginal(client.Handle, client.ProcessId);
+        }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
 
     private static string LocalPath(string path, string errorKey)
     {
@@ -176,33 +197,11 @@ public sealed partial class GameDevice : IGameDevice
         return (path, launcher);
     }
 
-    public static void StartClient(string executable, string? gameProcessName)
-    {
-        var (path, launcher) = ValidateClientPath(executable);
-        // The selected executable may be a launcher. A running game can take
-        // time to display its first window, and a launcher may have no window.
-        string client = WindowTarget.NormalizeProcessName(gameProcessName);
-        lock (ClientLaunch)
-        {
-            if (client.Length > 0 && !string.Equals(client, launcher, StringComparison.OrdinalIgnoreCase))
-                RequireAbsent(client);
-            RequireAbsent(launcher);
-            StartExecutable(path);
-        }
-    }
-
     private static void StartExecutable(string path, Action? admitLaunch = null)
     {
         var start = new ProcessStartInfo(path) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(path)! };
         admitLaunch?.Invoke();
         using var started = Process.Start(start);
-    }
-
-    private static void RequireAbsent(string name)
-    {
-        var matches = Process.GetProcessesByName(name);
-        foreach (var process in matches) process.Dispose();
-        if (matches.Length != 0) throw new InvalidOperationException("device.clientRunning");
     }
 
     private void CaptureLoop()
@@ -223,7 +222,8 @@ public sealed partial class GameDevice : IGameDevice
                 try
                 {
                     var window = WindowTarget.Find(options);
-                    if (!WindowTarget.TryMeasure(window, out var client))
+                    if (!WindowTarget.TryMeasure(window, out var client) ||
+                        _expectedClient is { } path && !MatchesTarget(client, path))
                     {
                         Publish(options, default, CaptureMode.Auto, "device.missing");
                         _changed.WaitOne(850);

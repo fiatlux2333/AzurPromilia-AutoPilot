@@ -1,0 +1,15 @@
+{
+  "id": "example.map-check",
+  "version": "1.0.0",
+  "title": "新芽山谷定位与距离",
+  "author": "APAP Example",
+  "description": "读取当前位置，或判断与迹影崖谷线路起点的距离。需要已安装的新芽山谷底图，只读观察。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": {
+    "plugin.json": "3c653cd7a20bf7dd28e50b54c621d686c05a37ca18f1a3493064f76f5b8a3170"
+  }
+}

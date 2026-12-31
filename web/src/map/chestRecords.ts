@@ -1,13 +1,18 @@
 import type { DailyChestMarker, DailyChestSegment } from '../model'
 
-export const isUnopened = (chest: DailyChestMarker) => !chest.done && chest.record?.unopened === true
+export function chestMarkerState(chest: DailyChestMarker) {
+  if (chest.done) return 'done'
+  // A later empty sweep cannot clear an earlier positive sighting.
+  if (chest.record?.unopened) return 'unopened'
+  return chest.record?.status === 'Empty' ? 'empty' : 'pending'
+}
 
 export function chestRecords(plan: DailyChestSegment[]) {
   const seen = new Set<string>()
   const rows = plan.flatMap(segment => segment.chests.flatMap((chest, index) => {
     if (!chest.record || seen.has(chest.id)) return []
     seen.add(chest.id)
-    return [{ segment, chest, index, entry: chest.record, unopened: isUnopened(chest) }]
+    return [{ segment, chest, index, entry: chest.record, unopened: chestMarkerState(chest) === 'unopened' }]
   })).sort((a, b) => Date.parse(b.entry.recordedAtUtc) - Date.parse(a.entry.recordedAtUtc))
   return {
     rows,

@@ -1,9 +1,35 @@
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Algorithms;
 
 internal static partial class Program
 {
+    private static void GroundHeading()
+    {
+        Check(!CameraQuality.Allows(CameraQuality.Score(35, 1)) && !CameraQuality.Allows(CameraQuality.Score(18, 0)) &&
+            CameraQuality.Allows(CameraQuality.Score(19, 0)) && CameraQuality.Allows(null),
+            "calibrated cells veto mistakes and require a majority; absent cache retains live checks");
+        Check(MouseCourse.GroundCone(358, 3) == 358 && MouseCourse.GroundCone(292, 172) == null &&
+            MouseCourse.GroundCone(null, 80) == null && MouseCourse.GroundCone(80, null) == null,
+            "ground cone requires two agreeing widths, including across north");
+        var course = new MouseCourse();
+        Check(course.Observe(null, null, 295, 100, groundCone: 80) == 80 && course.Source == "raw" && !course.Visual,
+            "a visible cone beats the stationary arrow without training calibration");
+        Check(course.Observe(null, null, 295, 200, groundCone: 210) == 80 &&
+            course.Observe(null, null, 295, 340, groundCone: 211) == 211,
+            "one conflicting cone cannot redirect a measured course");
+        Check(course.Observe(null, 93, 295, 480, groundCone: 211) == 93 &&
+            course.Observe(null, null, 295, 3100) == null, "measured walking wins and stale integration still expires");
+        Check(!course.WalkFix(new(0, 0), new(.2, .1), 45, 3200) &&
+            !course.WalkFix(new(0, 0), new(0, 7), 180, 3300) &&
+            !course.WalkFix(new(0, 0), new(0, 2), 0, 3400) &&
+            course.Observe(null, null, 295, 3450) == null, "jitter, position jumps and lateral drift cannot refresh a fix");
+        Check(course.WalkFix(new(0, 0), new(0, -2), 358, 3500) && course.Angle == 0 &&
+            course.Source == "motion" && !course.Visual && !course.InitialArrow &&
+            course.Observe(null, null, 295, 3600) == 0, "northward displacement anchors the next turn without training calibration");
+    }
+
     private static void FlightTurnExpiry()
     {
         // No camera in this cell. The stationary marker stays at 303 even as the camera turns.

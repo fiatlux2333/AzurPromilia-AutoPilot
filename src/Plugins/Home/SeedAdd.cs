@@ -7,9 +7,9 @@ public sealed class SeedAdd(GameSession game, bool high, Action added) : IActivi
 {
     public string Label => "seed.adding";
     public int Count => 1;
-    private bool _inside, _submitted, _toggled;
-    private int _escapes;
-    private long _deadline, _sentFrame = -1;
+    private bool _inside, _submitted;
+    private int _escapes, _toggleAttempts;
+    private long _deadline, _retryToggleAt, _sentFrame = -1;
 
     public void Reset(long releasedAt)
     {
@@ -69,8 +69,11 @@ public sealed class SeedAdd(GameSession game, bool high, Action added) : IActivi
         {
             if (hits.TryGetValue(high ? "low" : "high", out var toggle))
             {
-                if (!_toggled) Click(toggle);
-                _toggled = true;
+                if (run.NowMs < _retryToggleAt) return StepResult.Continue;
+                if (_toggleAttempts >= 2) return Fail(run, "seed.unavailable");
+                Click(toggle);
+                _toggleAttempts++;
+                _retryToggleAt = run.NowMs + 2500;
             }
             else if (hits.ContainsKey(high ? "high" : "low"))
             {

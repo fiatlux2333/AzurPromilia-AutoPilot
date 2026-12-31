@@ -466,6 +466,30 @@ public sealed class GameLibrary
         }).ToArray();
     }
 
+    // Offline author discovery only. The installed library and its active map remain authoritative on start.
+    public static object[] BundledPatrols(string gameContent)
+    {
+        string folder = Path.Combine(gameContent, "routes");
+        var result = new List<object>();
+        foreach (var map in MapCatalog.Game.Maps)
+        {
+            string directory = Path.Combine(folder, map.Id);
+            if (!Directory.Exists(directory)) continue;
+            foreach (var file in Directory.EnumerateFiles(directory, "*.json").Order(StringComparer.Ordinal))
+            {
+                var route = JsonFile.Read<Route>(file);
+                if (route.MapId != map.Id || !RoutePurpose.Accepts(route, RoutePurpose.Patrol) ||
+                    route.PreviewReason() != null || route.Points.Length == 0) continue;
+                var start = route.Points[0];
+                result.Add(new { routeId = PlaylistRoutes.PackageKey("builtin", Path.GetRelativePath(folder, file)),
+                    mapId = map.Id, mapVersion = route.MapVersion, name = route.Name,
+                    start = new { x = start.X, y = start.Y }, points = route.Points.Length, flight = route.Flight,
+                    teleport = start.Teleport != null });
+            }
+        }
+        return [.. result];
+    }
+
     public Route Get(string id, bool editing = false)
     {
         if (!_library.TryGetValue(id, out var item)) throw new DataError("route.missing");

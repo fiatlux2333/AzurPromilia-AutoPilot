@@ -3,6 +3,13 @@ namespace Apap.Core;
 public sealed record FlowStep(string Id, int Count, int Repeats, int Gap, bool Skip, int Seconds, bool Confirm, FlowRule? When = null, FlowRule? Binding = null, string Target = "",
     Dictionary<string, FlowRule>? Bindings = null, FlowRule[]? Rules = null, FlowBranch[]? Path = null)
 {
+    public void FinalizeOutputs(Dictionary<string, Dictionary<string, object>> env, bool unresolvedLines)
+    {
+        // A deferred line fault can fail the batch after a successful map. Keep its attempt log intact.
+        if (unresolvedLines && env.TryGetValue(Id, out var last) && last.GetValueOrDefault("completed") is true)
+            env[Id] = new(last) { ["completed"] = false, ["status"] = "task.partial", ["error"] = "farmShiny.lineFault" };
+    }
+
     public IEnumerable<KeyValuePair<string, FlowRule>> Inputs()
     {
         if (Binding != null) yield return new(Target, Binding);
@@ -81,6 +88,21 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
         }
         if (count != jobs || jobs > 256) throw new DataError("error.queue");
         return total + (Shutdown > 0 ? 1 : 0);
+    }
+
+    // Validate after the step counts and job types. One step can span multiple maps.
+    public void ValidateRounds(Job[] jobs)
+    {
+        int first = Array.FindIndex(jobs, j => j.Rounds == 0);
+        if (first < 0) return;
+        var group = Groups[^1];
+        var step = group.Steps[^1];
+        var leader = jobs[first];
+        if (Shutdown != 0 || group.Rounds != 1 || group.Steps.Length != 1 || step.Repeats != 1 ||
+            step.Path is { Length: > 0 } || step.Inputs().Any(input => input.Key == "rounds") ||
+            first != jobs.Length - step.Count || jobs.Skip(first).Any(j => j.Rounds != 0 || j.Lines == null ||
+                j.Plugin != leader.Plugin || j.IntervalSec != leader.IntervalSec))
+            throw new DataError("wf.farmShinyUnbounded");
     }
 
     public void ValidateRules(Job[] jobs, PluginSpec[] specs)
@@ -171,7 +193,7 @@ public sealed partial class Engine
     private FlowProgress? _stoppedFlow;
 
     private async Task ExecuteWorkflow(Workflow workflow, Job[] jobs, Func<Job, IActivity> create, Action? shutdown,
-        FlowProgress progress, CancellationToken token)
+        FlowProgress progress, Action finished, CancellationToken token)
     {
         void Publish(FlowProgress next)
         {
@@ -266,11 +288,16 @@ public sealed partial class Engine
             if (step.Confirm) Publish(progress with { Phase = "" });
             _log.Add("nav.workflow", $"{progress.Done + 1}/{progress.Total} · {pass.Round}/{pass.Repeat}");
             if (step.Count == 0) await Wait("task.wait", seconds);
-            else if (!await ExecuteQueue(queue, token, create, pass.Index, step.Count, progress, Record))
+            else
             {
-                if (!step.Skip) throw new DataError("task.failed");
-                Publish(progress with { Skipped = progress.Skipped + 1 });
-                _log.Add("wf.skipped");
+                var result = await ExecuteQueue(queue, token, create, pass.Index, step.Count, progress, Record);
+                step.FinalizeOutputs(env, result == QueueResult.UnresolvedLines);
+                if (result != QueueResult.Done)
+                {
+                    if (!step.Skip) throw new DataError("task.failed");
+                    Publish(progress with { Skipped = progress.Skipped + 1 });
+                    _log.Add("wf.skipped");
+                }
             }
             Publish(progress with { Done = progress.Done + 1 });
             if (step.Count > 0 && queue[pass.Index] is { Lines: not null } batch &&
@@ -295,6 +322,7 @@ public sealed partial class Engine
         if (power)
         {
             if (shutdown == null) throw new DataError("wf.cancelledPower");
+            finished();
             await Wait("task.shutdown", workflow.Shutdown);
         }
         while (true)

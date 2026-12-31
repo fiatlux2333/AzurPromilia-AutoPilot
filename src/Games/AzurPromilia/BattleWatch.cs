@@ -38,8 +38,10 @@ public sealed partial class GameSession
     private long _reviewUntil;
     private int _faceTurns;
     private Waypoint? _station;
+    private (Route Line, int Index)? _stationDeparture;
 
-    public void WatchStation(Waypoint anchor, WorldPoint? boss, long observeAfter = 0)
+    public void WatchStation(Waypoint anchor, WorldPoint? boss, long observeAfter = 0,
+        (Route Line, int Index)? departure = null)
     {
         if (anchor.Station == null) throw new DataError("farm.badZone");
         ReturningFromMob = false;
@@ -49,6 +51,7 @@ public sealed partial class GameSession
             ClearBossEvidence();
         }
         _station = anchor;
+        _stationDeparture = departure;
         _watchedBoss = boss;
         _observeBossAfter = observeAfter;
     }
@@ -222,29 +225,36 @@ public sealed partial class GameSession
         ResetStationSweep();
         _sequence.Restart();
         _station = null;
+        _stationDeparture = null;
         _watchedBoss = null;
         ClearBossEvidence();
     }
 
     private readonly LockSweep _stationSweep = new();
+    private bool FourWayStation => FullSearch && !Patrolling && _station?.Station?.TurnsWhileWaiting() == true;
     public bool StationSweepEmpty { get; private set; }
-    public bool ProbingStation => _stationSweep.Probes != 0 && !StationSweepEmpty && !InStationBattle;
+    public bool ProbingStation => _stationSweep.Probes != 0 && !StationSweepEmpty && (!InStationBattle || _rescanUntil != 0);
 
     private void ResetStationSweep()
     {
         _stationSweep.Reset();
+        _sweepMisses = 0;
         StationSweepEmpty = false;
     }
 
     internal SweepDecision ProbeDirection(LockSweep sweep, Frame frame, Scene scene, RunContext run,
-        bool locked, bool target)
+        bool locked, bool target, bool rescan, (Route Line, int Index)? departure)
     {
         if (!IsCurrent(frame) || scene.Transition || scene.Mounted || scene.Flying ||
             scene is not { Page: "ap.world", Overlay: null, MiniMap: not null }) return SweepDecision.Wait;
         double scale = Calibration.PixelsPerDegree;
         // Camera cone only. A stationary player's arrow can face the opposite way.
         double? camera = scene.CameraDeg ?? FarmCamera(frame, scene, run.Live.Pose, run.Live.Confidence);
-        var action = sweep.Observe(frame, run.NowMs, locked, target, camera, scale, CloudDelay?.FeedbackMs ?? 0);
+        double? exitYaw = rescan && sweep.Probes == 0 && !locked && departure is { } leg &&
+            run.Live.Pose is { } here && run.Live.PoseCapture == frame.CaptureId &&
+            FarmGuard.LaunchFix(frame.CapturedMs, run.Live.PoseMs, 0)
+            ? LockSweep.DepartureYaw(leg.Line, leg.Index, here) : null;
+        var action = sweep.Observe(frame, run.NowMs, locked, target, camera, scale, CloudDelay?.FeedbackMs ?? 0, exitYaw, rescan);
         if (action == SweepDecision.Probe)
         {
             Act(run, scene, new(InputKind.Press, "middle", 55), 0);
@@ -275,14 +285,25 @@ public sealed partial class GameSession
         bool locked = ConfirmFarmLock(frame);
         cancel.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return true;
-        if (FullSearch && stationarySearch && _rescanUntil == 0 && !Patrolling &&
-            !InStationBattle && _station.Station.TurnsWhileWaiting())
+        var sweep = FourWayStation && (_rescanUntil != 0 || stationarySearch && !InStationBattle);
+        if (sweep)
         {
-            var decision = ProbeDirection(_stationSweep, frame, scene, run, locked, scene.InCombat);
+            if (StationSweepEmpty) return false;
+            var decision = ProbeDirection(_stationSweep, frame, scene, run, locked, scene.InCombat,
+                _rescanUntil != 0, _stationDeparture);
+            // A four-direction sweep can take longer than the old three-probe window.
+            if (_rescanUntil != 0 && decision == SweepDecision.Probe)
+                _rescanUntil = now + RescanTimeoutMs;
             if (decision == SweepDecision.Frozen)
             {
                 run.Release();
-                BattleError = "farmShiny.reviewHud";
+                if (FarmScan != null && !FarmEngine.CanLeaveCombat(scene))
+                {
+                    run.Status("farmShiny.reviewHud");
+                    run.RequestReview();
+                    return true;
+                }
+                BattleError = FarmScan != null ? "farmShiny.searchFrozen" : "farmShiny.reviewHud";
                 return true;
             }
             if (decision == SweepDecision.Empty)
@@ -298,7 +319,9 @@ public sealed partial class GameSession
         {
             _lookStep = 0;
             _probeAfter = now + 1350;
+            var pending = sweep ? (_stationSweep.Current, _rescanUntil != 0, _sweepMisses) : default;
             BeginPull(run);
+            if (sweep) _pullSweep = pending;
             return true;
         }
         if (_lookStep == 0)
@@ -347,25 +370,7 @@ public sealed partial class GameSession
             IconHit? pin = pins.Length == 0 ? null : pins.MaxBy(h => h.Score);
             if (FarmView.Watch(pin, frame.CapturedMs) is { Detected: true } hit)
             {
-                var special = pin ?? new IconHit(DiscoveryVision.Special, hit.OffsetX, hit.OffsetY, hit.Confidence, true);
-                ClearBossEvidence();
-                SpecialSeen = true;
-                run.Release();
-                run.Status("farm.special");
-                run.Log.Add("farm.special", $"proof={hit.Evidence} score={hit.Confidence:F4} frame={frame.Sequence}");
-                WorldPoint? position = null;
-                try
-                {
-                    var fix = Locator?.LocateMini(frame, scene, run.Live.Pose, false, cancel);
-                    if (fix is { Position: { } here, Ambiguous: false, Score: >= .43 } && IsCurrent(frame))
-                    {
-                        position = here;
-                        run.Measure(here, fix.Score);
-                    }
-                }
-                catch (Exception ex) when (ex is OpenCvSharp.OpenCVException or ArgumentException or IOException)
-                { run.Log.Add("discovery.failed", ex.GetType().Name); }
-                if (Scanner != null) Farming.Found(Scanner.Encounter(frame, mini, special, position, run));
+                RecordBattleFind(frame, scene, mini, pin, hit, run, cancel);
                 return true;
             }
         }

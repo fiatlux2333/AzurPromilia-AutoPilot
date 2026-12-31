@@ -1,20 +1,21 @@
+import type { CommunityStart } from './communityModel'
 import { isFarm } from './map/discoveryFilters'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { desktop, receive, request } from './bridge'
+import { desktop, handleExternal, receive, request, type ExternalCommand } from './bridge'
 import type { Atlas, CloudStatus, Discovery, HistoryGroup, HistoryRow, Home, Job, ReviewState, Settings, Summary, TrackPage, SavedPlan, UpdateStatus, WorkflowResult } from './model'
 import { message, t } from './text'
 import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
 import { scanStart } from './map/patrolTime'
 import { initialPlans, savePlans } from './workflowMemory'
-import { appendJobs, type Library } from './workflowPlan'
+import { appendJobs, attendedIssue, compile, findPlan, flatten, invalidInfiniteFarm, runnable, type Library } from './workflowPlan'
 import { routesFor } from './routes'
 import { useFarmShiny } from './useFarmShiny'
 import { cloudView, type CloudPending } from './cloudView'
 import { useReadiness } from './useReadiness'
 
 export type Page = 'archive' | 'egg' | 'farm_shiny' | 'farm' | 'dailyChests' | 'codex' | 'tools' | 'plugins' | 'home' | 'session' | 'cloud' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'resources' | 'settings' | 'diagnostics'
-export type Preferences = 'about' | 'appearance' | 'device' | 'cloud' | 'keys' | 'map' | 'general' | 'storage'
+export type Preferences = 'about' | 'appearance' | 'device' | 'cloud' | 'keys' | 'map' | 'general' | 'storage' | 'notify'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
 type DiscoveryTarget = { group?: 'patrol' | 'farm'; mapId?: string; mark?: Discovery; records?: boolean }
@@ -324,24 +325,53 @@ export function useWorkspaceState() {
     if (!jobs.length) return false
     const current = latestLibrary.current.data
     const next = appendJobs(current, jobs)
+    const selectedPlan = next.plans.find(plan => plan.id === next.selected)
+    if (selectedPlan && invalidInfiniteFarm(selectedPlan.rows, farmShiny.loop)) {
+      report(new Error('wf.farmShinyUnbounded'))
+      return false
+    }
     const size = (data: Library) => data.plans.find(plan => plan.id === data.selected)?.rows.length ?? 0
     const issue = storePlans(next)
     if (issue) { report(new Error('wf.memoryOnly')); return false }
     notify(t(jobs.some(j => j.loop) ? 'wf.singleOnly' : 'wf.appended', { n: size(next) - size(current) }))
     return true
   }
-  async function start(jobs: Job[], workflow?: import('./workflowPlan').Schedule) {
+  async function runExternal(command: ExternalCommand) {
+    const { data } = latestLibrary.current
+    if (command.action === 'list') return { plans: data.plans.map(({ id, name }) => ({ id, name })) }
+    const plan = findPlan(data.plans, command.name)
+    const issue = attendedIssue(plan)
+    if (issue) throw new Error(issue)
+    if (flatten(plan.rows.filter(runnable), true).some(r => disabledPlugins.includes(r.kind))) throw new Error('cli.plugin')
+    if (savingSettings || starting) throw new Error('settings.running')
+    const { jobs, workflow } = compile(plan, patrol.jobs(), '', home?.routes, { lines: farmShiny.checked, loop: farmShiny.loop })
+    setStarting(true)
+    try {
+      const snapshot = await request('start', { jobs, workflow })
+      receive(snapshot)
+      if (!snapshot.workflow) throw new Error('error.cancelled')
+      storePlans({ ...latestLibrary.current.data, selected: plan.id })
+      if (!settingsEdits) navigate('workflow')
+      return { flow: snapshot.workflow.id, plan: plan.id, name: plan.name }
+    } finally { setStarting(false) }
+  }
+  const latestExternal = useRef(runExternal)
+  latestExternal.current = runExternal
+  useEffect(() => ready ? handleExternal(command => latestExternal.current(command)) : undefined, [ready])
+  async function start(jobs: Job[] | CommunityStart, workflow?: import('./workflowPlan').Schedule) {
     if (savingSettings) return
-    if (jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin))) {
+    if (!Array.isArray(jobs) ? disabledPlugins.includes(jobs.kind) :
+      jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin))) {
       go('plugins')
       return
     }
     if (starting) return
     setStarting(true)
     try {
-      receive(await request('start', { jobs, workflow }))
+      receive(await request('start', Array.isArray(jobs) ? { jobs, workflow } : { communityTask: jobs.communityTask }))
       // A run is followed on the page of its task: the map for a patrol, the farm page, the page of the farm batch.
-      if (!workflow) go(jobs[0]?.plugin === 'egg' ? 'egg' : jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
+      if (!Array.isArray(jobs)) go(jobs.kind === 'patrol' ? 'map' : 'tools')
+      else if (!workflow) go(jobs[0]?.plugin === 'egg' ? 'egg' : jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
     } catch (error) {
       resources.handleStartError(error)
     } finally {

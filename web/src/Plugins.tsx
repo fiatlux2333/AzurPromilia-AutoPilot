@@ -6,6 +6,7 @@ import { useWorkspace } from './workspace'
 import { icons } from './WorkflowRows'
 import { utilityKinds } from './workflowPlan'
 import { t } from './text'
+import Community from './Community'
 import './plugins.css'
 
 const groups = [
@@ -15,7 +16,7 @@ const groups = [
 ] as const
 
 export default function Plugins() {
-  const { disabledPlugins, togglePlugin, starting, japanese, switchJapanese, settingsEdits, savingSettings, resources } = useWorkspace()
+  const { disabledPlugins, togglePlugin, start, starting, japanese, switchJapanese, settingsEdits, savingSettings, resources } = useWorkspace()
   const [confirm, setConfirm] = useState(false)
   const busy = useActive() || starting || savingSettings || resources.installing
   const locked = useTaskActive() || starting
@@ -43,6 +44,8 @@ export default function Plugins() {
         <p>{t(id === 'farm' ? 'plugins.legacyHint' : 'wf.hint.' + id)}</p>
       </section>
     })}</div></section>)}
+    <Community key={String(japanese)} locked={busy || locked}
+      start={start} disabled={disabledPlugins}/>
     {confirm && <Dialog title={t('jp.title')} close={() => setConfirm(false)} footer={<>
       <button className="button" onClick={() => setConfirm(false)}>{t('common.cancel')}</button>
       <button className="button primary" disabled={busy} onClick={() => { setConfirm(false); void switchJapanese(true).catch(report) }}>{t('jp.enable')}</button>

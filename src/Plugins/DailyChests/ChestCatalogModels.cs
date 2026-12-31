@@ -48,7 +48,8 @@ public sealed record ChestWaypointOverride(
     bool DescendAtLastTransit = false,
     double[]? ExitClearMapXY = null,
     double TransitLiftMeters = 0,
-    bool CapCruiseToViewpoint = false);
+    bool CapCruiseToViewpoint = false,
+    bool? AllowWalkDismount = null);
 
 public sealed record BossAvoidZoneConfig(
     string Name,
@@ -479,8 +480,15 @@ public static class ChestCoordinateTransform
                 if (!double.IsFinite(lift) || lift < 0 || (lift > 0 && (!underCanopy || transits.Count == 0)))
                     throw new DataError("dailyChests.invalidCatalog");
                 bool capCruise = ov.TryGetProperty("cap_cruise_to_viewpoint", out var capEl) && capEl.ValueKind == JsonValueKind.True;
+                bool? allowWalkDismount = null;
+                if (ov.TryGetProperty("allow_walk_dismount", out var awdEl) && awdEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (awdEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        throw new DataError("dailyChests.invalidCatalog");
+                    allowWalkDismount = awdEl.GetBoolean();
+                }
                 overrides.Add(new ChestWaypointOverride(cid, vp, alt, force, exitPolicy, [.. transits], flagged, reason, underCanopy,
-                    avoidTps.Count > 0 ? [.. avoidTps] : null, afterChestId, prefTp, solo, levelDeparture, lateDrop, exitClear, lift, capCruise));
+                    avoidTps.Count > 0 ? [.. avoidTps] : null, afterChestId, prefTp, solo, levelDeparture, lateDrop, exitClear, lift, capCruise, allowWalkDismount));
             }
         }
 

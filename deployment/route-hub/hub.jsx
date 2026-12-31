@@ -1,9 +1,9 @@
 import React, { useState as use, useEffect, useRef } from 'react'
+import CommunityReview from './CommunityReview'
+import { RouteLabels, RouteTag, routeType } from './RouteLabels'
 import { createRoot } from 'react-dom/client'
 import {
   House,
-  Compass,
-  Swords,
   Egg,
   Package,
   LayoutGrid,
@@ -193,7 +193,7 @@ const meta = (a) =>
     ? a.type + ' · v' + a.version
     : [...new Set(a.lines.map((l) => maps[l.map]))].join(' / ') +
       ' · ' +
-      (a.folder ? a.lines.length + ' 条线路' : a.lines[0].count + ' 个节点')
+      a.lines.reduce((sum, line) => sum + line.count, 0) + ' 个节点'
 function normalize(a) {
   const lines = a.lines || []
   return {
@@ -247,11 +247,14 @@ function pic(a) {
   )
 }
 function App() {
+  const [preview, allowPreview] = use(false)
+  const [review, openReview] = use(false)
   const [items, set] = use([]),
     [list, layout] = use(localStorage.hubView === 'list'),
     [tab, section] = use(0),
     [map, region] = use(''),
     [type, kind] = use('全部'),
+    [foldersOnly, filterFolders] = use(false),
     [q, query] = use(''),
     [sort, order] = use(0),
     [only, feature] = use(false)
@@ -309,6 +312,7 @@ function App() {
     try {
       const result = await api('/resources?manage=' + center)
       if (id !== seq.current) return
+      allowPreview(result.canSubmitPlugin)
       account(result.user)
       set(result.items.map(normalize))
       return result.user
@@ -323,10 +327,12 @@ function App() {
       show('account')
       return
     }
+    openReview(false)
     section(i)
     feature(false)
     query('')
     kind('全部')
+    filterFolders(false)
     region('')
     order(i === 3 ? 2 : 0)
     show('')
@@ -408,10 +414,10 @@ function App() {
   const shown = source
     .filter(
       (a) =>
-        (!map || a.lines.some((l) => l.map === map)) &&
+        (!foldersOnly || a.folder) &&
         (!only || a.featured) &&
-        (type === '全部' ||
-          (type === '文件夹' ? a.folder : type === a.type || a.lines.some((l) => l.type === type))) &&
+        (a.pack ? !map && (type === '全部' || type === a.type) :
+          a.lines.some((l) => (!map || l.map === map) && (type === '全部' || l.type === type))) &&
         matches(a),
     )
     .sort(
@@ -655,22 +661,9 @@ function App() {
           if (!e.target.closest('button,a')) open(a)
         }}
       >
-        <button className="cover" onClick={() => open(a)} aria-label={a.title}>
+        <button className="cover" onClick={() => open(a)} aria-label={a.title + ' · ' + a.type}>
           {pic(a)}
-          {!list && (
-            <span className="badge">
-              {a.folder ? (
-                <Folder size={14} />
-              ) : a.pack ? (
-                <Puzzle size={14} />
-              ) : a.type === '刷闪' ? (
-                <Swords size={14} />
-              ) : (
-                <Compass size={14} />
-              )}
-              {a.folder ? '文件夹 · ' + a.lines.length + ' 条' : a.type}
-            </span>
-          )}
+          {!list && (a.pack ? <span className="badge"><Puzzle size={14} />{a.type}</span> : <RouteLabels item={a} />)}
         </button>
         {!list && bookmark(a)}
         <div className="copyline">
@@ -681,15 +674,14 @@ function App() {
                 推荐
               </span>
             )}
-            {list && a.folder && <Folder size={16} />}
             <button className="heading" onClick={() => open(a)}>
               {a.title}
             </button>
           </div>
-          <small>
-            {a.folder ? a.type + ' · ' : ''}
-            {meta(a)}
-          </small>
+          <div className="route-meta">
+            {list && <RouteLabels item={a} />}
+            <small>{meta(a)}</small>
+          </div>
           {!list && (
             <div className="line by">
               <small>{a.author}</small>
@@ -727,8 +719,8 @@ function App() {
       {routes.map((l, i) => (
         <label key={i}>
           <input type="checkbox" checked={checked.includes(i)} onChange={() => tick(toggle(checked, i))} />
-          {l.name}
-          <span className="grow" />
+          <RouteTag type={routeType(l)} />
+          <span className="grow route-name">{l.name}</span>
           <small>
             {maps[l.mapId]} · {l.points.length} 个节点
           </small>
@@ -816,9 +808,10 @@ function App() {
               <button className="heading" onClick={() => open(a)}>
                 {a.title}
               </button>
-              <small>
-                {a.author}　·　{meta(a)}
-              </small>
+              <div className="route-meta">
+                <RouteLabels item={a} />
+                <small>{a.author}　·　{meta(a)}</small>
+              </div>
             </div>
             {a.hidden ? (
               <button className="button compact" onClick={() => flag(a, 'hidden', false)}>
@@ -904,7 +897,9 @@ function App() {
         </button>
       </header>
       <div className="page">
-        {tab === 4 && admin ? (
+        {preview && review && user && tab === 1 ? (
+          <CommunityReview api={api} admin={admin} run={run} busy={busy} close={() => openReview(false)} />
+        ) : tab === 4 && admin ? (
           <>
             <div className="bar">
               <div className="segments">
@@ -934,14 +929,20 @@ function App() {
           <>
             <div className="bar">
               <div className="segments">
-                {(tab === 1 ? ['全部', ...Object.values(packTypes)] : ['全部', '巡航', '刷闪', '文件夹']).map(
+                {(tab === 1 ? ['全部', ...Object.values(packTypes)] : ['全部', '巡航', '刷闪']).map(
                   (s) => (
-                    <button key={s} className={type === s ? 'on' : ''} onClick={() => kind(s)}>
+                    <button key={s} className={type === s ? 'on' : ''} aria-pressed={type === s} onClick={() => kind(s)}>
                       {s}
                     </button>
                   ),
                 )}
               </div>
+              {tab !== 1 && <button className={'filter ' + (foldersOnly ? 'lit' : '')}
+                aria-pressed={foldersOnly} title="只看文件夹，可与线路用途和地图一起筛选" onClick={() => filterFolders(!foldersOnly)}>
+                <Folder size={15} />只看文件夹
+              </button>}
+              {preview && tab === 1 && user && <button className="button compact"
+                onClick={() => openReview(true)}>{admin ? '插件审核' : '插件投稿'}</button>}
               {tab === 3 ? (
                 <button className="button compact" onClick={() => startFolder()}>
                   <Folder size={14} />
@@ -1005,7 +1006,7 @@ function App() {
                 )}
               </div>
             ) : (
-              <div className={list ? 'rows panel' : 'cards'} key={tab + type + map + q + list}>
+              <div className={list ? 'rows panel' : 'cards'} key={tab + type + map + q + list + foldersOnly}>
                 {shown.map(card)}
               </div>
             )}
@@ -1045,9 +1046,10 @@ function App() {
                     {social(r)}
                     {bookmark(r)}
                   </div>
-                  <small>
-                    {r.author}　·　{meta(r)}　·　{r.time} 更新
-                  </small>
+                  <div className="route-meta">
+                    <RouteLabels item={r} />
+                    <small>{r.author}　·　{meta(r)}　·　{r.time} 更新</small>
+                  </div>
                 </div>
                 <div className="tabs subtabs">
                   {['详情', '评论 ' + r.comments].map((s, i) => (
@@ -1065,7 +1067,8 @@ function App() {
                         <div className="contents">
                           {routes.map((l, i) => (
                             <button key={i} className={part === i ? 'current' : ''} onClick={() => focus(i)}>
-                              <span>
+                              <RouteTag type={routeType(l)} />
+                              <span className="route-name">
                                 {i + 1}　{l.name}
                               </span>
                               <small>
@@ -1195,9 +1198,10 @@ function App() {
                 ) : (
                   <>
                     <h2>{r.title}</h2>
-                    <small>
-                      {meta(r)} · {r.author}
-                    </small>
+                    <div className="route-meta">
+                      <RouteLabels item={r} />
+                      <small>{meta(r)} · {r.author}</small>
+                    </div>
                     {r.pack ? (
                       <>
                         <p>{r.description}</p>

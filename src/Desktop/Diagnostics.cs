@@ -15,6 +15,8 @@ internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, boo
     {
         "storage.exportConflict" => ("error", "hint.exportConflict"),
         "storage.settings" => ("warning", "hint.settings"),
+        "notify.network" or "notify.challenge" or "notify.failed" or "notify.mailConnection" => ("warning", "hint.network"),
+        "notify.storage" or "notify.revoked" or "notify.mailAuth" or "notify.mailTls" or "notify.mailRejected" => ("warning", "hint.settings"),
         "device.captureInitFailed" or "device.captureTimeout" or "device.captureError" or "device.captureStalled"
             or "device.captureBlack" or "device.captureStale" or "device.captureSwitch" => ("warning", "hint.capture"),
         "device.missing" or "device.minimized" or "device.noFrame" or "device.black" => ("warning", "hint.capture"),
@@ -329,18 +331,18 @@ internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, boo
         return "data:image/jpeg;base64," + Convert.ToBase64String(jpeg);
     }
 
-    private static byte[] Thumbnail(Frame frame)
+    internal static byte[] Thumbnail(Frame frame, int maxWidth = 480, bool maskUid = false)
     {
         using var raw = Mat.FromPixelData(frame.Height, frame.Width, MatType.CV_8UC4, frame.Pixels, frame.Stride);
         using var small = new Mat();
-        int width = Math.Min(frame.Width, 480);
+        int width = Math.Min(frame.Width, maxWidth);
         Cv2.Resize(raw, small, new Size(width, Math.Max(1, width * frame.Height / frame.Width)), 0, 0, InterpolationFlags.Area);
         using var bgr = new Mat();
         Cv2.CvtColor(small, bgr, ColorConversionCodes.BGRA2BGR);
         var content = frame.Content;
         UidMask.Paint(bgr, new(content.X * width / frame.Width, content.Y * bgr.Height / frame.Height,
             (int)Math.Ceiling(content.Width * (double)width / frame.Width),
-            (int)Math.Ceiling(content.Height * (double)bgr.Height / frame.Height)));
+            (int)Math.Ceiling(content.Height * (double)bgr.Height / frame.Height)), required: maskUid);
         return bgr.ToBytes(".jpg", [new ImageEncodingParam(ImwriteFlags.JpegQuality, 80)]);
     }
 

@@ -331,6 +331,8 @@ internal sealed class LockSearch
 
 internal static class FarmGuard
 {
+    internal const int RescanDelayMs = 1000;
+    internal const int MissLimit = 2;
     public const int CloseWidth = 112;
     public const int MeleeWindowMs = 3600;
     public const int ProbeIntervalMs = 1150;
@@ -391,8 +393,8 @@ internal static class FarmGuard
     {
         FightExit.TimedOut or FightExit.Leashed => FollowUp.Leave,
         FightExit.Cleared => FollowUp.Residual,
+        FightExit.NoTarget when misses >= MissLimit => FollowUp.Leave,
         _ when clears > 0 => FollowUp.Residual,
-        FightExit.NoTarget when misses >= 2 => FollowUp.Leave,
         _ => FollowUp.Retry
     };
 
@@ -460,9 +462,6 @@ internal static class FarmGuard
     public static bool LaunchFix(long now, long captured, long started) =>
         captured >= started && now - captured is >= 0 and <= 500;
 
-    internal static bool RetryLaunch(int attempt, long now, long captured, long launch, bool onFoot) =>
-        attempt == 1 && onFoot && now - launch < 4700 && LaunchFix(now, captured, launch + 3500);
-
     // A lingering combo is evidence of combat, not proof the target is still in view.
     public static TargetState Target(bool bar, bool fighting, int misses, long absentMs)
     {
@@ -482,14 +481,32 @@ internal static class FarmGuard
         misses == 8 && elapsed < 1800 && !inMap && !fighting && advancing && fixAgeMs is >= 0 and < 1800;
 }
 
+internal enum CombatDecision { Continue, Review, SkipLine }
+
 /// <summary>Time a continuous loss of combat observations, never a key press.</summary>
 internal sealed class CombatGap
 {
-    private long? _start;
+    private long? _start, _focusLost;
     private long _spent;
     public long MissingMs(long now) => _spent + Math.Max(0, now - (_start ?? now));
-    public void Restart() => (_start, _spent) = (null, 0);
+    public void Restart() => (_start, _spent, _focusLost) = (null, 0, null);
+    public long FocusDelay(long now, bool waiting)
+    {
+        if (waiting) _focusLost ??= now;
+        if (waiting || _focusLost is not long since) return 0;
+        _focusLost = null;
+        long delay = Math.Max(0, now - since);
+        _start += delay;
+        return delay;
+    }
     public bool Active => _start.HasValue;
+    public CombatDecision Decide(long now, bool timedOut, bool worldVisible)
+    {
+        if (_focusLost.HasValue) return CombatDecision.Continue;
+        if (Active && Expired(now)) return CombatDecision.Review;
+        if (!timedOut) return CombatDecision.Continue;
+        return worldVisible && !Active ? CombatDecision.SkipLine : CombatDecision.Review;
+    }
     public bool Expired(long now)
     {
         _start ??= now;

@@ -498,6 +498,7 @@ internal sealed partial class SessionController(string root, string content)
             return;
         }
         using var change = _transition = new CancellationTokenSource();
+        (string Game, string Launcher)? approvedClients = null;
         string? pending = null;
         bool failure = false;
         var old = _shell;
@@ -530,6 +531,7 @@ internal sealed partial class SessionController(string root, string content)
                         string prompt = $"{T("session.closeClients")}\n\n{T("settings.path")}\n{paths.Game}\n\n{T("settings.launcherPath")}\n{paths.Launcher}";
                         if (_local.IsolatePads) prompt += "\n\n" + T("session.padHelp");
                         if (!WorkbenchDialog.Confirm(old, "session.connect", prompt, "session.confirmConnect")) return;
+                        approvedClients = paths;
                         await old.WaitForIdle(0, change.Token);
                         if (paths != _local.SessionPaths) throw new DataError("session.guard.busy");
                         status.Text = T("session.closingClients");
@@ -608,6 +610,7 @@ internal sealed partial class SessionController(string root, string content)
                 try
                 {
                     await ConnectWorker(attempt.Startup, change.Token);
+                    _remote!.ApprovedClients = approvedClients;
                     attempt.Startup.Advance(StartupStage.Game);
                     DataError? game = null;
                     try { await LaunchAsync(epoch: null); }

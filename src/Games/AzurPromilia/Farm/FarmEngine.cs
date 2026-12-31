@@ -150,6 +150,7 @@ public sealed partial class FarmEngine : IDisposable
     public int Count => Math.Max(0, _route.Points.Length - 1);
     public int SpotsCleared { get; private set; }
     public int SpotsSkipped { get; private set; }
+    public bool CombatStalled { get; private set; }
 
     /// <summary>Set when the line stopped on a confirmed special kibo, with the last measured position.</summary>
     public SpecialHit? Shiny { get; private set; }
@@ -171,18 +172,11 @@ public sealed partial class FarmEngine : IDisposable
         _lastStepAt = run.NowMs;
         token.ThrowIfCancellationRequested();
         if (_team.Pending) return AwaitTeam(frame, run, _lastStepAt);
-        if (_mode == Mode.Fight && (_lastStepAt - _reviewStartedAt >= _settings.ReviewAfterS * 1000 ||
-            _combatGap.Active && _combatGap.Expired(_lastStepAt)))
-        {
-            run.Release();
-            run.Log.Add("farmShiny.reviewHud", $"elapsed={_lastStepAt - _reviewStartedAt}ms missing={_combatGap.MissingMs(_lastStepAt)}ms");
-            return FarmStep.Review;
-        }
         // The teleport panel of the line's start is expected here: without accepting it the session would close it.
         int revivals = _game.Revivals;
         var scene = await _game.ObserveAsync(frame, run, token, position: _position, fighting: _mode == Mode.Fight,
             checkParty: Mixed && _mode is (Mode.Land or Mode.Exit),
-            stationaryProbe: _mode == Mode.Fight && _quickOpening && _fight == Stage.Search,
+            stationaryProbe: _mode == Mode.Fight && QuickSweep && _fight == Stage.Search,
             approachingBoss: Mixed && _mode == Mode.Land && _route.Points[_index].Station?.Mode == "boss"
                 ? _route.Points[_index].Position : null).ConfigureAwait(false);
         if (_continuity != _game.Discontinuity)
@@ -193,6 +187,22 @@ public sealed partial class FarmEngine : IDisposable
             BreakMotion();
         }
         if (PartyResult(run, revivals) is { } recovery) return recovery;
+        bool skipLine = false;
+        if (_mode == Mode.Fight)
+        {
+            long delay = _combatGap.FocusDelay(_lastStepAt, _game.WaitingForFocus);
+            if (delay > 0)
+            {
+                _reviewStartedAt += delay;
+                _spotStartedAt += delay;
+                _fightStartedAt += delay;
+                if (_fight == Stage.Search) _search.Delay(delay);
+            }
+            bool timedOut = _lastStepAt - _reviewStartedAt >= _settings.ReviewAfterS * 1000;
+            var decision = _combatGap.Decide(_lastStepAt, timedOut, timedOut && CanLeaveCombat(scene));
+            if (decision == CombatDecision.Review) return ReviewCombat(run);
+            skipLine = decision == CombatDecision.SkipLine;
+        }
         if (_game.CombatViewMissing) return WaitForCombatView(run, run.Live.Page);
         if (frame is null || scene is null)
         {
@@ -216,7 +226,8 @@ public sealed partial class FarmEngine : IDisposable
         _picture = frame;
         long now = run.NowMs;
         var picture = (frame.CaptureId, frame.Sequence);
-        if (picture == _seen && _mode is Mode.Fight or Mode.Travel or Mode.Land or Mode.Exit) return FarmStep.Running;
+        if (picture == _seen && _mode is Mode.Fight or Mode.Travel or Mode.Land or Mode.Exit)
+            return skipLine ? CombatTimeout(run) : FarmStep.Running;
         if (_mode == Mode.Exit)
         {
             _seen = picture;
@@ -282,6 +293,8 @@ public sealed partial class FarmEngine : IDisposable
         }
         if (_mode == Mode.Fight)
         {
+            // A confirmed find on the deciding frame takes priority over leaving the line.
+            if (skipLine) return CombatTimeout(run);
             if (state != LocationState.Measured) return WaitForCombatView(run, "position");
             if (_fight is Stage.Loop or Stage.Search)
             {
@@ -342,6 +355,22 @@ public sealed partial class FarmEngine : IDisposable
             Mode.Fight => Fight(run, scene, now, token),
             _ => throw new InvalidOperationException(),
         };
+    }
+
+    private FarmStep ReviewCombat(RunContext run)
+    {
+        run.Release();
+        run.Log.Add("farmShiny.reviewHud", $"elapsed={_lastStepAt - _reviewStartedAt}ms missing={_combatGap.MissingMs(_lastStepAt)}ms");
+        return FarmStep.Review;
+    }
+
+    internal static bool CanLeaveCombat(Scene? scene) =>
+        scene is { Page: "ap.world", Overlay: null, MiniMap: not null } && !scene.Hits.ContainsKey("danger");
+
+    private FarmStep CombatTimeout(RunContext run)
+    {
+        CombatStalled = true;
+        return Failed(run, "farmShiny.combatStalled", $"elapsed={_lastStepAt - _reviewStartedAt}ms");
     }
 
     private FarmStep WaitForCombatView(RunContext run, string reason)

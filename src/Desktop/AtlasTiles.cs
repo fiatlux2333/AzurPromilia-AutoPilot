@@ -3,7 +3,7 @@ using OpenCvSharp;
 
 namespace Apap.Desktop;
 
-internal sealed class AtlasTiles : IDisposable
+internal sealed partial class AtlasTiles : IDisposable
 {
     public const int CssTileSize = 256;
     public const int TilePixels = 512;

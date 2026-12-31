@@ -9,12 +9,12 @@ namespace Apap.Windows;
 
 public sealed partial class GameDevice
 {
-    public static void CloseSessionClients(string game, string launcher)
+    public static void CloseSessionClients(string game, string launcher, CancellationToken cancel = default)
     {
         lock (ClientLaunch)
         {
-            VisitClients(game, launcher, close: true);
-            VisitClients(game, launcher, verify: true);
+            VisitClients(game, launcher, close: true, cancel: cancel);
+            VisitClients(game, launcher, verify: true, cancel: cancel);
         }
     }
 
@@ -27,7 +27,8 @@ public sealed partial class GameDevice
         }
     }
 
-    private static void VisitClients(string game, string launcher, bool close = false, bool verify = false)
+    private static void VisitClients(string game, string launcher, bool close = false, bool verify = false,
+        CancellationToken cancel = default)
     {
         var client = ValidateClientPath(game);
         var starter = ValidateClientPath(launcher);
@@ -35,6 +36,7 @@ public sealed partial class GameDevice
         using var self = Process.GetCurrentProcess();
         foreach (var target in new[] { client, starter })
         {
+            cancel.ThrowIfCancellationRequested();
             var matches = Process.GetProcessesByName(target.Launcher);
             var pending = new List<(int Id, SafeProcessHandle Handle)>();
             string stage = "query";
@@ -69,6 +71,7 @@ public sealed partial class GameDevice
                         if (verify) throw new TimeoutException();
                         if (!close) throw new DataError("device.clientRunning");
                         stage = "close";
+                        cancel.ThrowIfCancellationRequested();
                         process.CloseMainWindow();
                         pending.Add((pid, handle));
                         handle = null;
@@ -82,10 +85,15 @@ public sealed partial class GameDevice
                 {
                     stage = "wait";
                     pid = item.Id;
-                    while (!Exited(item.Handle) && Environment.TickCount64 < deadline) Thread.Sleep(100);
+                    while (!Exited(item.Handle) && Environment.TickCount64 < deadline)
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        Thread.Sleep(100);
+                    }
                     if (Exited(item.Handle)) continue;
                     stage = "terminate";
                     using var stop = OpenProcess(1, false, (uint)pid); // PROCESS_TERMINATE only after timeout
+                    cancel.ThrowIfCancellationRequested();
                     if (stop.IsInvalid || !CompareObjectHandles(item.Handle, stop) || !TerminateProcess(stop, 1))
                     {
                         int error = Marshal.GetLastWin32Error();
@@ -99,6 +107,7 @@ public sealed partial class GameDevice
                     pid = item.Id;
                     while (!Exited(item.Handle))
                     {
+                        cancel.ThrowIfCancellationRequested();
                         if (Environment.TickCount64 >= deadline) throw new TimeoutException();
                         Thread.Sleep(100);
                     }

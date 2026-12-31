@@ -1,5 +1,6 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Base;
 
 namespace Apap.Plugins.DailyChests;
 
@@ -112,8 +113,7 @@ public sealed record ChestHandoffOptions
     public int NudgeMs { get; init; } = 100;
     public int NudgeSettleMs { get; init; } = 360;
     public int NudgeRounds { get; init; } = 2;
-    public int JumpIntervalMs { get; init; } = 180;
-    public int JumpHoldMs { get; init; } = 650;
+    public int TouchdownRetryHoldMs { get; init; } = 650;
     public int FlightConfirmMs { get; init; } = 300;
     public int LaunchTimeoutMs { get; init; } = 3500;
     public int LaunchRetries { get; init; } = 2;
@@ -191,9 +191,9 @@ public sealed record ChestHandoffOptions
             RewardMinYuni is < 1 or > 100000 ||
             CameraMissingFallbackMs is <= 0 or > 10000 || MountUnknownLimitMs is <= 0 or > 10000 ||
             WaitLogIntervalMs is < 250 or > 30000 ||
-            JumpIntervalMs <= TapMs || LaunchTimeoutMs <= JumpHoldMs + 2 * JumpIntervalMs ||
+            LaunchTimeoutMs <= TakeoffTiming.TotalMs ||
             RecoveryBudgetMs <= LaunchTimeoutMs || ClickHoverMs < 0 || TouchdownLimitMs <= 0 ||
-            new[] { VerticalPulseMs, TapMs, NudgeMs, MaxForwardMs, BrakeMs, JumpHoldMs, EscapeMs }
+            new[] { VerticalPulseMs, TapMs, NudgeMs, MaxForwardMs, BrakeMs, TouchdownRetryHoldMs, EscapeMs }
                 .Any(ms => ms is <= 0 or > 2000) ||
             MinForwardMs < 0 || MinForwardMs > MaxForwardMs ||
             new[] { TurnSettleMs, CombatTurnSettleMs, BrakeSettleMs, PromptBrakeSettleMs, LandingSettleMs, DismountSettleMs, NudgeSettleMs, FlightConfirmMs }

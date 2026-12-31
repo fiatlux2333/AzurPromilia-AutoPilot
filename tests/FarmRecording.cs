@@ -47,12 +47,28 @@ internal static partial class Program
             "combat displacement and formation fade do not add detours");
         Check(lines[0].Points[1].Station?.LockYawDeg == 0 && lines[0].Points[2].Station?.LockYawDeg == null,
             "north is recorded before the first lock, ignoring later relocks and stale bearings");
-        Check(lines[1].Points[^1].Station?.LockYawDeg == 358 && Geometry.Turn(2, 358) == -4,
-            "merged landings retain the last reliable bearing and take the short turn across north");
+        var landing = lines[1].Points[^2];
+        var battle = lines[1].Points[^1];
+        Check(landing is { X: 509, Travel: Travel.Air, Station: null, Actions: [.., { Kind: "dismount" }] } &&
+            battle is { X: 510, Travel: Travel.Ground, DirectGround: true, Station.LockYawDeg: 358 } &&
+            landing.PointId != battle.PointId && Geometry.Turn(2, 358) == -4,
+            "a one-metre walk keeps the recorded landing separate from the lock position and bearing");
         var steps = lines[1].Points.SelectMany((_, i) => MixedRoute.Steps(lines[1], i)).ToArray();
         Check(steps.Count(s => s.Kind == "takeoff") == 1 && steps.Count(s => s.Kind == "dismount") == 1 &&
-            steps[^1].Kind == "s" && lines[1].Points[^1].Travel == Travel.Air,
-            "a transient flight HUD loss does not land early or split the final encounter");
+            steps[^1].Kind == "s" && MixedRoute.Commands(lines[1], lines[1].Points.Length - 2).Last().Action.Kind == "dismount",
+            "a transient flight HUD loss does not land early and the dismount runs before the encounter");
         Close(steps.Single(s => s.Kind == "ascend").Seconds!.Value, 1, "only post-takeoff time adds height");
+
+        var overlap = new FarmRecording(atlas, []);
+        overlap.Position(100, new(300, 300), false);
+        overlap.Position(300, new(300, 300), true);
+        overlap.Position(500, new(310, 300), true);
+        overlap.Cue(520, FarmCue.Dismount);
+        overlap.Position(700, new(310, 300), false, 90);
+        overlap.Cue(720, FarmCue.Lock);
+        var points = overlap.Convert("B", 900).Single().Points;
+        Check(points[^2].Position == points[^1].Position && points[^2].Station == null &&
+            points[^2].Actions is [{ Kind: "dismount" }] && points[^1].Station?.LockYawDeg == 90,
+            "dismount and lock at identical coordinates remain separate route points");
     }
 }

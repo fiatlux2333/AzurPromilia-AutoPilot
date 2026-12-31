@@ -9,38 +9,6 @@ public sealed partial class GroundTravel
     private readonly FlightReturn? _return;
     private WorldPoint? _lastFlightFix;
     private bool _pinNeeded, _pinTried;
-    private int _launchAttempts;
-    private readonly ConfirmTracker _onFoot = new(2, 2);
-
-    private void LogLaunch(RunContext run, Frame frame, Scene scene, string phase)
-    {
-        run.Stage("farmShiny.launchCheck", $"point={_index + 1} attempt={_launchAttempts} phase={phase} " +
-            $"mounted={scene.Mounted} flying={scene.Flying} combat={scene.InCombat} mini={scene.MiniMap != null} " +
-            $"elapsed={(_launchedAt == 0 ? 0 : run.NowMs - _launchedAt)}ms age={run.NowMs - frame.CapturedMs}ms");
-    }
-
-    // Only the mixed route executor reaches this point with a current, measured fix inside the launch radius.
-    private Arrival? CheckLaunch(RunContext run, Frame frame, Scene scene)
-    {
-        long elapsed = run.NowMs - _launchedAt;
-        if (elapsed < 3500) return Arrival.Approaching;
-        if (_launchAttempts == 1 && elapsed < 4700)
-        {
-            bool grounded = _game.Foreground &&
-                scene is { Page: "ap.world", Overlay: null, MiniMap: not null, Mounted: false, InCombat: false };
-            if (!Farm.FarmGuard.RetryLaunch(_launchAttempts, run.NowMs, frame.CapturedMs, _launchedAt, grounded))
-                _onFoot.Reset();
-            else if (_onFoot.ConfirmCurrent(true, frame.CapturedMs, 120))
-            {
-                LogLaunch(run, frame, scene, "retry");
-                run.Release();
-                return null;
-            }
-            return Arrival.Approaching;
-        }
-        LogLaunch(run, frame, scene, "failed");
-        return Skip(run, scene.Mounted ? "nav.stillMounted" : "nav.launchFailed");
-    }
 
     private double? DepartureFloor(WorldPoint here, Waypoint target)
     {

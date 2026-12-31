@@ -20,7 +20,7 @@ export function readGround(): Ground {
   return row('farm')
 }
 
-type Flags = 'shinyAxis' | 'patrolLanding' | 'requireWorld' | 'fullSearch' | 'verifyTeam'
+type Flags = 'shinyAxis' | 'patrolLanding' | 'requireWorld' | 'fullSearch' | 'verifyTeam' | 'ignoreErrors'
 const findActions = ['off', 'skip', 'pause'] as const
 type Preset = NonNullable<Route['farmOptions']>
 type Props = { axis: boolean; ground: Ground; close: () => void; saveGround: (r: Ground) => void; locked: boolean }
@@ -124,6 +124,7 @@ export function FarmSettings({ axis, ground, close, saveGround, locked }: Props)
               set({ ...draft, rounds })
             }}/>
           </Field>}
+          {flag('ignoreErrors', 'farm.ignoreErrors', 'farm.ignoreErrorsHint')}
           {choices('farm.bossVisit', ['routeVisit','oneVisit','dailyVisit'], settings.bossVisit ?? 'routeVisit',
             bossVisit => patch({ bossVisit }), 'farm.bossVisitHint')}
           <Field label={t('farm.stationMinutes')}>

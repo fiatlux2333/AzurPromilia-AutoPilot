@@ -7,7 +7,7 @@ namespace Apap.Games.AzurPromilia;
 public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor, TimedOut, Replanning, OffCourse }
 
 /// <summary>Closed-loop ground steering. Only measured points advance the path cursor.</summary>
-public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalibration calibration, FlightSpeed flightSpeed)
+public sealed partial class Movement(Settings settings, GroundPlanner planner, TurnCalibration calibration, FlightSpeed flightSpeed)
 {
     // Cloud capture yields usable position samples only about every 2-4 s (run-20261226-210721 log:
     // nav.stallDetected continuous / nav.stuckFlightSide every ~5-6 s while distance kept shrinking).
@@ -89,8 +89,10 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         _scanAt = 0;
         _passed = false;
         _drift.Reset(newTarget);
+        _walkProbe = null;
         if (newTarget)
         {
+            _probedHeading = false;
             _exitSteps = 0;
             _blockedExit = null;
             _nudged = false;
@@ -190,8 +192,9 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     {
         FreezePrediction(_lastAt, turning, "halt");
         if (releaseAll || turning) _braking?.Cancel();
-        if (_moving || _script.Busy || releaseAll)
+        if (_moving || _script.Busy || _walkProbe != null || releaseAll)
         {
+            _walkProbe = null;
             OnRelease?.Invoke(run.NowMs);
             run.Release();
         }
@@ -243,27 +246,6 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
 
     internal void SeedHeading(double degrees, long capturedMs) => _course.Seed(degrees, capturedMs);
 
-    private CameraBearing? ReadCamera(Frame frame, Scene scene, WorldPoint p, RunContext run, out int? score)
-    {
-        score = Locator?.CameraScore(p);
-        return CameraQuality.Allows(score) ? Locator?.Camera(frame, scene, p, run.Live.Confidence) : null;
-    }
-
-    private void Publish(Frame frame, RunContext run, double? facing)
-    {
-        var view = new SteeringView(facing, facing.HasValue ? _course.Source : "lost", frame.CaptureId, frame.CapturedMs);
-        run.Update(run.Live with { Steering = view });
-    }
-
-    internal void StationaryFlight(Frame frame, Scene scene, WorldPoint p, RunContext run)
-    {
-        if (_moving || _script.Busy || !scene.Flying || frame.CapturedMs < _turnUntil) return;
-        _beforeTurn = null;
-        var visual = ReadCamera(frame, scene, p, run, out _);
-        var facing = _course.Observe(visual, null, null, frame.CapturedMs, stationaryFlight: true);
-        Publish(frame, run, facing);
-    }
-
     public DriveResult Advance(Frame frame, Scene scene, Waypoint target, WorldPoint p, bool canContinue,
         RunContext run, CancellationToken token, bool checkDirection = false, WorldPoint? nextPass = null)
     {
@@ -287,6 +269,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             else _braking.Observe(p, frame.CapturedMs, mode);
         }
         SprintReady = false;
+        if (_walkProbe != null) return ObserveWalk(frame, scene, p, run);
         bool excluded = target.Travel == Travel.Ground && planner.Excluded(p);
         if (excluded != (_groundExit == "zone"))
         {
@@ -480,7 +463,9 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         if (cloudFlight && _moving && frame.CapturedMs < _pulseUntil)
             settled ??= MouseCourse.CloudArrow(scene.HeadingDeg, _travelHeading, frame.CapturedMs - _forwardSince,
                 frame.CapturedMs - _turnUntil, now - _lastProgress);
-        double? facing = _course.Observe(visual, settled, scene.HeadingDeg, frame.CapturedMs);
+        var cone = walking && !CameraQuality.Allows(cameraScore) && settled == null
+            ? GroundCone(frame, scene) : null;
+        double? facing = _course.Observe(visual, settled, scene.HeadingDeg, frame.CapturedMs, groundCone: cone);
         Publish(frame, run, facing);
         if (_beforeTurn is { } prior && _course.Visual && facing is { } measured)
         {
@@ -491,18 +476,9 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         }
         _beforeTurn = null;
         if (facing == null)
-        {
-            FreezePrediction(frame.CapturedMs, reason: "heading");
-            if (_unorientedAt == 0) _unorientedAt = now;
-            if (now - _unorientedAt < 350) return DriveResult.Moving;
-            Halt(run, true);
-            run.Status("nav.heading");
-            if (now - _unorientedAt <= 2200) return DriveResult.Moving;
-            run.Log.Add("nav.cameraFusion", $"reanchor=headingTimeout waitMs={now - _unorientedAt} turns={_turnsWithoutMotion} turnCreditMs={_course.TurnCreditMs}");
-            return DriveResult.Reanchor;
-        }
+            return LostHeading(frame, scene, p, run, now, walking && checkDirection, delta);
         _unorientedAt = 0;
-        bool recheck = flight != null && _course.RecheckFlight;
+        bool recheck = (flight != null || cone != null && !_moving) && _course.RecheckFlight;
         if (now >= _nextBearingLog)
         {
             _nextBearingLog = now + 2000;

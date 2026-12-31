@@ -7,6 +7,20 @@
 .special-alert .alert-count select { width: 84px; }
 .special-alert .alert-file { min-width: 100px; max-width: 300px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--sub); font-size: 13px; }
 .special-alert .alert-controls + small { margin-top: -8px; }
+.notify-mail-server { display: grid; grid-template-columns: minmax(0, 1fr) 116px 82px; gap: 10px; }
+.notify-mail-server :is(input, select) { min-width: 0; width: 100%; }
+@media (max-width: 460px) {
+  .notify-mail-server { grid-template-columns: 1fr 82px; }
+  .notify-mail-server > :first-child { grid-column: 1 / -1; }
+}
+.farm-notify .notify-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; }
+.farm-notify .notify-row strong { overflow-wrap: anywhere; }
+.farm-notify .notify-row code { color: var(--green-text); user-select: text; font-size: 14px; }
+.farm-notify .notify-row input { flex: 1 1 200px; min-width: 0; }
+.farm-notify .notify-row small { flex: 1 1 210px; }
+.farm-notify .notify-row .segments { margin-right: 4px; }
+.farm-notify summary { color: var(--sub); cursor: pointer; font-size: 12px; }
+.farm-notify details[open] summary { margin-bottom: 8px; }
 .about-row, .about-brand, .about-links, .about-panel h1, .about-community h2 {
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
 }

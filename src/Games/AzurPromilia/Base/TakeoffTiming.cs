@@ -3,15 +3,10 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia.Base;
 
-internal static class TakeoffTiming
+public static partial class TakeoffTiming
 {
-    public const int TapMs = 50;
-    public const int HoldMs = 500;
-    // Both executors count from key-down; leave 120 ms after release.
-    public const int IntervalMs = TapMs + 120;
-
     // Two taps for double-jump mounts followed by a longer press for hold-to-fly mounts.
-    internal static async ValueTask<bool> LaunchAsync(GameSession game, Frame frame, Scene scene,
+    public static async ValueTask<bool> LaunchAsync(GameSession game, Frame frame, Scene scene,
         RunContext run, CancellationToken token)
     {
         var key = game.Settings.Bindings["jump"];
