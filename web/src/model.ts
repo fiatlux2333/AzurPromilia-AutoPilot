@@ -184,7 +184,9 @@ export type HomeOptions = {
   modules: HomeModule[]; harvest: boolean; repeat: boolean; repeatModules?: HomeModule[]
   craft: ProductionOrder[]; cook: ProductionOrder[]; smelt: ProductionOrder[]; textile: ProductionOrder[]
 }
+export type DuelOptions = { fill: boolean; replace: boolean; claim: boolean; lossLimit: number }
 export type Job = {
+  duel?: DuelOptions
   community?: { source: 'local' | 'hub'; id: string; version: string; digest: string; plan: string; grant: string }
   home?: HomeOptions
   sourcePack?: Version
@@ -192,7 +194,7 @@ export type Job = {
   smart?: boolean; soft?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
   targets?: string[]
-  plugin: 'egg' | 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'home' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests' | 'worldLevel'
+  plugin: 'egg' | 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'home' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests' | 'worldLevel' | 'duel'
   orders?: { recipe: number; quantity: number }[]
   recipe?: number
   recipes?: number[]

@@ -5,7 +5,7 @@ namespace Apap.Games.AzurPromilia.Vision;
 public enum TeleportRead { None, Options, Boss, Marker }
 
 /// <summary>All detections use a single frame, with coordinates in physical client pixels.</summary>
-public sealed record Scene(
+public sealed partial record Scene(
     long FrameId, string Page, string? Overlay, IReadOnlyDictionary<string, PixelRect> Hits,
     double? HeadingDeg = null, double? CameraDeg = null)
 {

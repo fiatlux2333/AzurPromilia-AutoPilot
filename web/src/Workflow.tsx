@@ -208,7 +208,8 @@ export default function Workflow() {
   const state = flow && data ? data.state === 'done' ? data.status : 'task.' + data.state : 'wf.pending'
   function entry(e: ModuleLog) {
     const name = e.plugin === 'rewards' ? 'task.' + e.category : home?.plugins.find(p => p.id === e.plugin)?.nameKey ?? 'task.' + e.plugin
-    return [time(e.startedAt, true), t(name), e.plugin === 'worldLevel' ? mapName(e.category) : e.routeId,
+    const detail = e.plugin === 'worldLevel' ? mapName(e.category) : e.plugin === 'duel' ? t('duel.mode.' + e.category) : e.routeId
+    return [time(e.startedAt, true), t(name), detail,
       e.attemptId && t('history.attemptId', { id: e.attemptId }), packLabel(e.sourcePack),
       e.completedActions && e.outputs.actions == null && t('history.confirmedActions', { n: e.completedActions }),
       t('wf.iteration', { round: e.round, repeat: e.repeat, job: e.jobRound, retry: e.retry }), t(e.status), e.summary !== e.status && t(e.summary), ...e.warnings.map(w => t(w)), e.durationMs + ' ms',

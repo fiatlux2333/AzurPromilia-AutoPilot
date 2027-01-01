@@ -440,7 +440,7 @@ internal sealed class InputLoop : IDisposable
                 if (button == PointerButton.Middle || press) hoverMs = 0;
                 else _native.Move(_client, channel, start);
                 _mouse = new MouseHold(channel, button, press, start, end, Now + hoverMs, ms,
-                    drag ? Math.Clamp(action.DragEndHoldMs, 0, MaxHoldMs - ms) : 0);
+                    action.DragHolds(MaxHoldMs - ms));
                 break;
             case InputKind.Scroll:
                 _native.Scroll(_client, channel, start, action.Value);
@@ -461,15 +461,16 @@ internal sealed class InputLoop : IDisposable
             if (now >= expires.Until) ReleaseKey(key); // Dictionary supports removal during enumeration.
 
         if (_mouse is not { } button) return;
-        if (!button.Pressed)
+        if (button.PressedAt is not long pressedAt)
         {
             if (now < button.PressAt) return;
-            button.Pressed = true;
+            // Keep existing gestures on their scheduled timeline. Long presses start at button down.
+            button.PressedAt = button.Holds.Start > 0 ? now : button.PressAt;
             if (button.Button != PointerButton.Middle && !button.Still) _native.Move(_client, button.Channel, button.Start);
             _native.Button(_client, button.Channel, button.Start, button.Button, false);
             return;
         }
-        double t = Math.Clamp((double)(now - button.PressAt) / button.Duration, 0, 1);
+        double t = Math.Clamp((double)(now - pressedAt - button.Holds.Start) / button.Duration, 0, 1);
         var position = new Pixel(
             button.Start.X + (int)Math.Round((button.End.X - button.Start.X) * t),
             button.Start.Y + (int)Math.Round((button.End.Y - button.Start.Y) * t));
@@ -479,7 +480,7 @@ internal sealed class InputLoop : IDisposable
             button.Position = position;
         }
         if (t < 1) return;
-        button.ReleaseAt ??= now + button.EndHoldMs;
+        button.ReleaseAt ??= Math.Min(now + button.Holds.End, pressedAt + MaxHoldMs);
         if (now >= button.ReleaseAt) ReleasePointer();
     }
 
@@ -494,7 +495,7 @@ internal sealed class InputLoop : IDisposable
     {
         if (_mouse is not { } button) return;
         _mouse = null;
-        if (!button.Pressed) return;
+        if (button.PressedAt == null) return;
         try { _native.Button(_client, button.Channel, button.Position, button.Button, true); }
         catch (Exception) { _native.Fault(); }
     }
@@ -525,7 +526,8 @@ internal sealed class InputLoop : IDisposable
     }
 
     // Still marks a press: the cursor is neither placed nor dragged, only the button changes.
-    private sealed class MouseHold(InputChannel channel, PointerButton button, bool still, Pixel start, Pixel end, long pressAt, int duration, int endHoldMs)
+    private sealed class MouseHold(InputChannel channel, PointerButton button, bool still, Pixel start, Pixel end,
+        long pressAt, int duration, (int Start, int End) holds)
     {
         public readonly InputChannel Channel = channel;
         public readonly PointerButton Button = button;
@@ -534,9 +536,9 @@ internal sealed class InputLoop : IDisposable
         public readonly Pixel End = end;
         public readonly long PressAt = pressAt;
         public readonly int Duration = duration;
-        public readonly int EndHoldMs = endHoldMs;
+        public readonly (int Start, int End) Holds = holds;
+        public long? PressedAt;
         public long? ReleaseAt;
-        public bool Pressed;
         public Pixel Position = start;
     }
 

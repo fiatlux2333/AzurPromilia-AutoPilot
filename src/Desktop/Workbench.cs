@@ -7,6 +7,7 @@ using Apap.Plugins.JapaneseClient;
 using Apap.Plugins.Farm;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.WorldLevel;
+using Apap.Plugins.KiboDuel;
 using Apap.Plugins.Home;
 using Apap.Plugins.DailyChests;
 using Apap.Plugins.EggThief;
@@ -338,7 +339,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             state.SnapshotSequence, state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
             state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = options, Coverage = reuse ? null : points, FarmRecording = _farmTape?.Stats,
-            RouteName = chest?.Title ?? (state.Plugin is "rewards" or "home" or "daily-chests" or "explore" or "worldLevel" or FarmRecorder.Plugin ? _text(state.RouteName) : state.RouteName),
+            RouteName = chest?.Title ?? (state.Plugin is "rewards" or "home" or "daily-chests" or "explore" or "worldLevel" or "duel" or FarmRecorder.Plugin ? _text(state.RouteName) : state.RouteName),
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions, live.MillProgress,
             PageCurrent = state.State == RunState.Running && live.PageCurrent(device, Environment.TickCount64, state.PageAfterMs),
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
@@ -472,7 +473,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
     }
 
-    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, WorldLevel.Spec, HomeHub.Spec, DailyChestsActivity.Spec, EggActivity.Spec];
+    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, WorldLevel.Spec, DuelActivity.Spec, HomeHub.Spec, DailyChestsActivity.Spec, EggActivity.Spec];
 
     private GameLibrary OpenLibrary(string locale) => new(_root, _content, Build, locale, _log, ValidateJob,
         pack => PackFiles.ValidateState(pack, Plugins.Select(p => p.Id), ProfileStateVersions(pack.Id)));
@@ -482,6 +483,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (job == null || job.Rounds is < 0 or > 999 || job.IntervalSec is < 0 or > 86400 ||
             job.Rounds == 0 && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.Targets != null && job.Plugin != EggActivity.Spec.Id) throw new DataError("error.job");
+        if (job.Duel != null && job.Plugin != DuelActivity.Spec.Id) throw new DataError("error.job");
         if (job.Lines != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.FarmSettings != null && job.Plugin != Farm.Spec.Id && job.Plugin != FarmBatch.Spec.Id)
             throw new DataError("error.job");
@@ -492,6 +494,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
             job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
             job.Plugin == WorldLevel.Spec.Id ? WorldLevel.Accepts(job) :
+            job.Plugin == DuelActivity.Spec.Id ? DuelActivity.Accepts(job) :
             job.Plugin == HomeHub.Spec.Id ? HomeHub.Accepts(job) :
             job.Plugin == EggActivity.Spec.Id ? EggActivity.Accepts(job) :
             job.Plugin == DailyChestsActivity.Spec.Id ? DailyChestsActivity.Accepts(job) :
@@ -696,6 +699,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                                   levelFlight: routes[job.RouteId].Flight, catalog: destination ? null : KiboCatalog(target.Atlas.Id), denoiseMini: denoiseMini)
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
                               : job.Plugin == WorldLevel.Spec.Id ? new WorldLevel(session, job.Category, job.Quantity)
+                              : job.Plugin == DuelActivity.Spec.Id ? new DuelActivity(session, job, _journal)
                               : CreateHome(session, job, buildings, ArmVisit, generation);
             }
             catch { session.Dispose(); throw; }

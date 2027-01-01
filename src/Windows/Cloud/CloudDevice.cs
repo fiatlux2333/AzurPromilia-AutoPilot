@@ -668,17 +668,20 @@ public sealed partial class CloudDevice : IGameDevice
         try
         {
             int ms = Duration(action, 280, MaxHoldMs);
+            var holds = action.DragHolds(MaxHoldMs - ms);
             int steps = Math.Max(1, (int)Math.Ceiling(ms / 1000.0 * 45));
             var watch = Stopwatch.StartNew();
             for (int i = 1; i <= steps; i++)
             {
                 double t = i / (double)steps;
                 int x = x0 + (int)Math.Round((x1 - x0) * t), y = y0 + (int)Math.Round((y1 - y0) * t);
-                int wait = (int)(ms * t - watch.ElapsedMilliseconds);
-                if (wait > 0) await Task.Delay(wait).ConfigureAwait(false);
+                int wait = (int)(holds.Start + ms * t - watch.ElapsedMilliseconds);
+                if (wait > 0) await Task.Delay(wait, _life.Token).ConfigureAwait(false);
                 delivery = await MoveAsync(x, y, press, generation).ConfigureAwait(false);
                 if (delivery != CloudDelivery.Delivered) break;
             }
+            if (holds.End > 0 && delivery == CloudDelivery.Delivered && Current(generation))
+                await Task.Delay(holds.End, _life.Token).ConfigureAwait(false);
         }
         finally { released = await ReleaseAsync(press, closing: false).ConfigureAwait(false); }
         if (!released) return CloudDelivery.Ambiguous;
