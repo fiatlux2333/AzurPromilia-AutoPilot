@@ -70,11 +70,20 @@ internal static partial class Program
         Check(alarm.DueGroup(now, millRun) is [{ Community: null, Quantity: 1 },
             { Community: var grant, Quantity: 12, VisitNests: null }] && grant == production,
             "native and granted mill orders keep separate quantities on the same building");
+        Check(alarm.Defer(millRun, alarm.Pending("mill", production), now) &&
+            alarm.DueGroup(now, millRun) is [{ Community: null, Building: 7 }] &&
+            alarm.Pending("mill", production) is [{ Retry: true }],
+            "deferring a granted order cannot delay a native visit to the same building");
     }
 
     private static void HomeQueueChecks(DateTimeOffset now, Job job)
     {
         CommunityVisitChecks(now);
+        Check(!SmeltPlan.Selected(["recipe17", "metal16", "produce"], 17, true) &&
+            !SmeltPlan.Selected(["selectedRecipe17"], 17, true) && !SmeltPlan.Selected(["metal16", "metal17"], 17, true) &&
+            SmeltPlan.Selected(["recipe17", "metal17"], 17, true), "studio needs the requested product in the detail panel");
+        Check(SmeltPlan.Selected(["selectedRecipe2"], 2, false) && !SmeltPlan.Selected(["selectedRecipe2", "metal1"], 2, false),
+            "furnace selection remains valid only without conflicting product evidence");
         var alarm = new HomeAlarm();
         foreach (int minute in new[] { 0, 6, 11, 17 })
             alarm.Schedule(0, new("craft", minute + 1, now.AddMinutes(minute), job, false));
@@ -89,6 +98,22 @@ internal static partial class Program
             "a freshly rearmed group cannot keep the oldest group waiting");
         alarm.Restore(alarm.Visits);
         Check(alarm.DueGroup(now.AddMinutes(18), generation) is [{ Building: 1 }], "restored plans start at earliest due group");
+
+        var retry = new HomeAlarm();
+        retry.Schedule(0, new("craft", 13, now.AddHours(-2), job, false));
+        retry.Schedule(0, new("craft", 9, now.AddMinutes(-10), job, false));
+        var original = retry.Visits;
+        Check(!retry.Defer(1, original, now) && retry.Defer(0, [original[0]], now) &&
+            retry.DueGroup(now, 0) is [{ Building: 9 }], "only the failed visit backs off; stale runs cannot defer alarms");
+        retry.Schedule(0, new("craft", 9, now.AddMinutes(2), job, false));
+        Check(!retry.Defer(0, original, now) && retry.Due == now.AddMinutes(2) &&
+            retry.DueGroup(now.AddMinutes(2), 0) is [{ Building: 9 }], "retry cannot delay another queue or replace new readings");
+        retry.Schedule(0, new("craft", 9, default, job, false));
+        retry.Restore(retry.Visits);
+        Check(retry.DueGroup(now.AddSeconds(16), 0).Length == 0 && retry.DueGroup(now.AddMinutes(5), 0) is [{ Building: 13 }],
+            "a restored retry waits five minutes instead of waking at the next probe");
+        retry.Cancel();
+        Check(!retry.Defer(0, original, now) && retry.Due == null, "late failures cannot revive cancelled visits");
 
         for (int bits = 0; bits < 16; bits++)
         {

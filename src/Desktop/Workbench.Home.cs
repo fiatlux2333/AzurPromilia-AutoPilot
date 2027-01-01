@@ -7,6 +7,19 @@ namespace Apap.Desktop;
 
 internal sealed partial class Workbench
 {
+    private HomeHub CreateHome(GameSession game, Job job, HomeBuildings buildings, Action<HomeVisit> arm, long generation)
+    {
+        if (job.Building == 0) return new(game, job, buildings, _homeSchedule, arm);
+        string module = job.Home!.Modules.Single();
+        HomeVisit[] pending;
+        lock (_control) pending = _homeAlarm.Pending(module, job.Community);
+        var attempted = pending.Where(v => v.Number == job.Building || job.VisitNests?.Contains(v.Number) == true).ToArray();
+        return new(game, job, buildings, _homeSchedule, arm, pending.Select(v => v.Number).ToArray(), () =>
+        {
+            lock (_control) return _homeAlarm.Defer(generation, attempted, DateTimeOffset.UtcNow);
+        });
+    }
+
     private long _nextHomeProbe;
     private bool _homeSuspended;
     private bool HomeVisitDue => !_homeSuspended && !_interactive && _homeAlarm.Due is { } due &&

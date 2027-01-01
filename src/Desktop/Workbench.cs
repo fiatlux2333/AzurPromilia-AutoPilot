@@ -696,7 +696,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                                   levelFlight: routes[job.RouteId].Flight, catalog: destination ? null : KiboCatalog(target.Atlas.Id), denoiseMini: denoiseMini)
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
                               : job.Plugin == WorldLevel.Spec.Id ? new WorldLevel(session, job.Category, job.Quantity)
-                              : new HomeHub(session, job, buildings, _homeSchedule, ArmVisit);
+                              : CreateHome(session, job, buildings, ArmVisit, generation);
             }
             catch { session.Dispose(); throw; }
         }

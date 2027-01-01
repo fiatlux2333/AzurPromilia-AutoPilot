@@ -111,6 +111,7 @@
   "home.scanning": "正在扫描建筑列表",
   "home.locating": "正在核对缓存的建筑位置",
   "home.rescan": "建筑或队列发生变化，重新扫描",
+  "home.visitDeferred": "本次未核实的建筑将在 5 分钟后重新回访",
   "home.topMissing": "未确认建筑列表首行，已停止定位",
   "hatch.sleep": "等待下次孵蛋回访",
   "hatch.cardMissing": "未能确认星结卡操作入口",
