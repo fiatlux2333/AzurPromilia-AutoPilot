@@ -1,0 +1,15 @@
+{
+  "id": "example.home-assistant",
+  "version": "1.0.0",
+  "title": "磨坊与孵蛋助手",
+  "author": "APAP Example",
+  "description": "磨坊生产金麦面粉一轮，孵蛋允许自动回访。分别确认加入方案，孵蛋会消耗星结卡。清单仅供手动记录。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": {
+    "plugin.json": "658ab66ecd4588a680dfdaafea49220daaeb29fc7c1a3356d4fcf046105bff51"
+  }
+}

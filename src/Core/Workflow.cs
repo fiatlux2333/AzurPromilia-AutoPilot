@@ -118,6 +118,8 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
         foreach (var step in Groups.SelectMany(g => g.Steps))
         {
             var spec = step.Count == 0 ? null : specs.Single(s => s.Id == jobs[index].Plugin);
+            if (jobs.Skip(index).Take(step.Count).Any(j => j.Community != null) &&
+                (step.Count != 1 || step.Repeats != 1 || step.Inputs().Any())) throw new DataError("community.permission");
             step.When?.Validate(prior);
             if (step.When != null && step.Rules != null || step.Binding != null && step.Bindings != null ||
                 step.Path?.Length > 8) throw new DataError("wf.invalidVariable");

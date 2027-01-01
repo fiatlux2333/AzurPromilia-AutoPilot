@@ -6,7 +6,8 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>All scratch images and rule matches belong to this observation, not to a timer cache.</summary>
 internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText readText, Func<LineReader?>? model,
-    string ocrEngine, PageGraph? graph, MillLabels? millLabels = null, ArrowTemplates? arrowTemplates = null) : IDisposable
+    string ocrEngine, PageGraph? graph, MillLabels? millLabels = null, ArrowTemplates? arrowTemplates = null,
+    BuildingGrid? buildingGrid = null) : IDisposable
 {
     private static readonly string[] HeaderExtras = ["activeRegion"];
     private static readonly string[] RegionEntryExtras = ["teleportButton", "changeWorld", "details"];
@@ -19,6 +20,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private readonly Dictionary<string, PixelRect> hits = [];
     private readonly Dictionary<string, PixelRect?> shapes = [];
     private double? heading, camera;
+    private bool enemyBarVisible;
     private readonly HashSet<string> panelLabels = [];
     private bool isHomeTarget;
     private string[] screenCardLines = [];
@@ -53,7 +55,11 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             hits["mail"] = mail;
             if (hits.ContainsKey("close") && hits.ContainsKey("daily")) hits["menuBadge"] = mail;
         }
-        if (EnemyBar() is { } bar) hits["combat"] = bar;
+        if (EnemyBar() is { } bar)
+        {
+            hits["combat"] = bar;
+            enemyBarVisible = true;
+        }
 
         if (Shape("dialogClose") is { } dialogClose) hits["dialogClose"] = dialogClose;
         bool popup = hits.ContainsKey("dialogClose") || (mini is not null
@@ -328,6 +334,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private Scene Scene(string page, params string[] layers) =>
         new(frame.Sequence, page, layers.FirstOrDefault(), hits, heading, camera) {
             Layers = layers, PanelLabels = [.. panelLabels], CardReview = cardReview,
+            EnemyBarVisible = enemyBarVisible && layers.Length == 0 && page == "ap.world",
             Interactions = layers.Length == 0 ? interactions : []
         };
 

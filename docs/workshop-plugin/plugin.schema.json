@@ -1,254 +1,370 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "APAP NEXT community v1 (preview)",
+  "title": "APAP NEXT community v1 / v2 (preview)",
+  "type": "object",
+  "if": {"properties": {"schemaVersion": {"const": 1}}},
+  "then": {"properties": {"nodes": {"$ref": "#/$defs/v1Nodes"}, "actions": {"additionalProperties": {"properties": {"nodes": {"$ref": "#/$defs/v1Nodes"}}}}}},
   "oneOf": [
     {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "schemaVersion": {
-          "const": 1
-        },
+        "schemaVersion": {"enum": [1, 2]},
         "capabilities": {
           "type": "array",
-          "uniqueItems": true, "maxItems": 7,
-          "items": { "enum": ["scene.read", "nav.read", "task.patrol", "nav.goto", "task.read", "task.daily", "task.mail"] }
+          "uniqueItems": true,
+          "maxItems": 7,
+          "items": {"enum": ["scene.read", "nav.read", "task.patrol", "nav.goto", "task.read", "task.daily", "task.mail"]}
         },
-        "entry": {
-          "$ref": "#/$defs/key"
-        },
-        "parameters": {
-          "$ref": "#/$defs/parameters"
-        },
-        "outputs": {
-          "$ref": "#/$defs/outputs"
-        },
-        "nodes": {
-          "$ref": "#/$defs/nodes"
-        }
+        "entry": {"$ref": "#/$defs/key"},
+        "parameters": {"$ref": "#/$defs/parameters"},
+        "outputs": {"$ref": "#/$defs/outputs"},
+        "nodes": {"$ref": "#/$defs/nodes"}
       },
-      "required": [
-        "schemaVersion",
-        "capabilities",
-        "entry",
-        "parameters",
-        "outputs",
-        "nodes"
-      ]
+      "required": ["schemaVersion", "capabilities", "entry", "parameters", "outputs", "nodes"]
     },
     {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "schemaVersion": {
-          "const": 1
-        },
+        "schemaVersion": {"enum": [1, 2]},
         "capabilities": {
           "type": "array",
           "uniqueItems": true,
-          "maxItems": 9,
-          "items": {
-            "enum": [
-              "scene.read",
-              "nav.read",
-              "task.patrol",
-              "task.daily",
-              "task.mail",
-              "nav.goto",
-              "task.read",
-              "codex.read",
-              "state.write"
-            ]
-          }
+          "maxItems": 13,
+          "items": {"enum": ["scene.read", "nav.read", "task.patrol", "task.daily", "task.mail", "nav.goto", "task.read", "codex.read", "state.write", "map.layer", "workflow.add", "task.home", "home.revisit"]}
         },
         "actions": {
           "type": "object",
-          "propertyNames": {
-            "$ref": "#/$defs/key"
-          },
+          "propertyNames": {"$ref": "#/$defs/key"},
           "minProperties": 1,
           "maxProperties": 8,
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "sources": {
-                "const": [
-                  "manual"
-                ]
-              },
-              "label": {
-                "$ref": "#/$defs/label"
-              },
-              "entry": {
-                "$ref": "#/$defs/key"
-              },
-              "parameters": {
-                "$ref": "#/$defs/parameters"
-              },
-              "outputs": {
-                "$ref": "#/$defs/outputs"
-              },
-              "nodes": {
-                "$ref": "#/$defs/nodes"
-              },
-              "outputLabels": {
-                "type": "object",
-                "propertyNames": {
-                  "$ref": "#/$defs/key"
-                },
-                "additionalProperties": {
-                  "$ref": "#/$defs/label"
-                },
-                "maxProperties": 16
-              }
+              "sources": {"const": ["manual"]},
+              "label": {"$ref": "#/$defs/label"},
+              "entry": {"$ref": "#/$defs/key"},
+              "parameters": {"$ref": "#/$defs/parameters"},
+              "outputs": {"$ref": "#/$defs/outputs"},
+              "nodes": {"$ref": "#/$defs/nodes"},
+              "outputLabels": {"type": "object", "propertyNames": {"$ref": "#/$defs/key"}, "additionalProperties": {"$ref": "#/$defs/label"}, "maxProperties": 16}
             },
-            "required": [
-              "sources",
-              "label",
-              "entry",
-              "parameters",
-              "outputs",
-              "nodes"
-            ]
+            "required": ["sources", "label", "entry", "parameters", "outputs", "nodes"]
           }
         },
-        "view": {
-          "$ref": "#/$defs/view"
-        },
-        "presets": {
-          "const": true
-        }
+        "view": {"$ref": "#/$defs/view"},
+        "plans": {"$ref": "#/$defs/plans"},
+        "presets": {"const": true}
       },
-      "required": [
-        "schemaVersion",
-        "capabilities",
-        "actions"
-      ]
+      "required": ["schemaVersion", "capabilities"],
+      "dependentRequired": {"presets": ["actions"]},
+      "allOf": [{
+        "if": {"required": ["plans"]},
+        "then": {"$ref": "#/$defs/planPermissions"},
+        "else": {"properties": {"capabilities": {"items": {"not": {"enum": ["workflow.add", "task.home", "home.revisit"]}}}}}
+      }],
+      "if": {"required": ["view"], "properties": {"view": {"properties": {"source": {"const": "dashboard"}}}}},
+      "then": {
+        "properties": {"schemaVersion": {"const": 2}, "capabilities": {"contains": {"const": "state.write"}}},
+        "allOf": [
+          {
+            "if": {"properties": {"view": {"properties": {"tabs": {"contains": {"properties": {"blocks": {"contains": {"properties": {"kind": {"const": "codex"}}}}}}}}}}},
+            "then": {"properties": {"capabilities": {"contains": {"const": "codex.read"}}}},
+            "else": {"properties": {"capabilities": {"not": {"contains": {"const": "codex.read"}}}}}
+          },
+          {
+            "if": {"properties": {"view": {"properties": {"layers": {"minItems": 1}}}}},
+            "then": {"properties": {"capabilities": {"contains": {"const": "map.layer"}}}},
+            "else": {"properties": {"capabilities": {"not": {"contains": {"const": "map.layer"}}}}}
+          },
+          {"if": {"not": {"anyOf": [{"required": ["actions"]}, {"required": ["plans"]}]}},
+           "then": {"properties": {"capabilities": {"items": {"enum": ["state.write", "map.layer", "codex.read"]}}}}}
+        ]
+      },
+      "else": {"anyOf": [{"required": ["actions"]}, {"required": ["plans"]}], "properties": {"capabilities": {"not": {"contains": {"const": "map.layer"}}}}}
     },
     {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "schemaVersion": {
-          "const": 1
-        },
-        "capabilities": {
-          "type": "array",
-          "items": {
-            "enum": [
-              "codex.read",
-              "state.write"
-            ]
-          },
-          "minItems": 2,
-          "maxItems": 2,
-          "uniqueItems": true
-        },
-        "view": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "source": {
-              "const": "codex"
-            },
-            "filters": {
-              "type": "array",
-              "items": {
-                "enum": [
-                  "owned",
-                  "unowned",
-                  "needStarBond",
-                  "unreached",
-                  "variant",
-                  "normal",
-                  "watched"
-                ]
-              },
-              "minItems": 1,
-              "maxItems": 7,
-              "uniqueItems": true
-            },
-            "sort": {
-              "enum": [
-                "id",
-                "name",
-                "missing"
-              ]
-            }
-          },
-          "required": [
-            "source",
-            "filters",
-            "sort"
-          ]
-        }
+        "schemaVersion": {"enum": [1, 2]},
+        "capabilities": {"type": "array", "items": {"enum": ["codex.read", "state.write"]}, "minItems": 2, "maxItems": 2, "uniqueItems": true},
+        "view": {"$ref": "#/$defs/view", "properties": {"source": {"const": "codex"}}}
       },
-      "required": [
-        "schemaVersion",
-        "capabilities",
-        "view"
-      ]
+      "required": ["schemaVersion", "capabilities", "view"]
     },
     {
       "type": "object",
       "additionalProperties": false,
-      "properties": {
-        "schemaVersion": {
-          "const": 1
-        },
-        "capabilities": {
-          "const": [
-            "state.write"
-          ]
-        },
-        "view": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "source": {
-              "const": "draft"
-            },
-            "groups": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/label"
-              },
-              "minItems": 1,
-              "maxItems": 16,
-              "uniqueItems": true
-            },
-            "slots": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 4
-            },
-            "choices": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/label"
-              },
-              "minItems": 1,
-              "maxItems": 32,
-              "uniqueItems": true
-            }
-          },
-          "required": [
-            "source",
-            "groups",
-            "slots",
-            "choices"
-          ]
-        }
-      },
-      "required": [
-        "schemaVersion",
-        "capabilities",
-        "view"
-      ]
+      "properties": {"schemaVersion": {"enum": [1, 2]}, "capabilities": {"const": ["state.write"]}, "view": {"$ref": "#/$defs/view", "properties": {"source": {"const": "draft"}}}},
+      "required": ["schemaVersion", "capabilities", "view"]
     }
   ],
   "$defs": {
+    "plans": {
+      "description": "仅 V2。各项 id 唯一，用户预览并逐项确认后加入当前方案。任务只读，不立即运行。",
+      "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/plan"}
+    },
+    "plan": {
+      "type": "object", "unevaluatedProperties": false,
+      "required": ["id", "label", "op"],
+      "properties": {"id": {"$ref": "#/$defs/dashboardId"}, "label": {"$ref": "#/$defs/dashboardLabel"}},
+      "oneOf": [
+        {
+          "properties": {
+            "op": {"const": "task.patrol"}, "mapId": {"$ref": "#/$defs/navMap"},
+            "routeId": {"type": "string", "pattern": "^builtin-[a-f0-9]{12}$", "maxLength": 20}
+          },
+          "required": ["mapId", "routeId"]
+        },
+        {"properties": {"op": {"const": "task.daily"}}},
+        {"properties": {"op": {"const": "task.mail"}}},
+        {
+          "properties": {"op": {"const": "task.home"}, "revisit": {"type": "boolean"}},
+          "required": ["module", "revisit"],
+          "oneOf": [
+            {"properties": {"module": {"const": "hatch"}}},
+            {
+              "properties": {
+                "module": {"const": "mill"},
+                "recipe": {"type": "integer", "minimum": 0, "maximum": 6},
+                "quantity": {"type": "integer", "minimum": 1, "maximum": 99}
+              },
+              "required": ["recipe", "quantity"]
+            }
+          ]
+        }
+      ]
+    },
+    "planPermissions": {
+      "properties": {"schemaVersion": {"const": 2}, "capabilities": {"contains": {"const": "workflow.add"}}},
+      "allOf": [
+        {
+          "if": {"properties": {"plans": {"contains": {"required": ["revisit"], "properties": {"revisit": {"const": true}}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "home.revisit"}}}},
+          "else": {"properties": {"capabilities": {"not": {"contains": {"const": "home.revisit"}}}}}
+        },
+        {
+          "if": {"anyOf": [{"required": ["view"]}, {"required": ["presets"]}]},
+          "then": {"properties": {"capabilities": {"contains": {"const": "state.write"}}}},
+          "else": {"properties": {"capabilities": {"not": {"contains": {"const": "state.write"}}}}}
+        },
+        {
+          "if": {"required": ["view"], "properties": {"view": {"properties": {"source": {"const": "codex"}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "codex.read"}}}},
+          "else": {
+            "if": {"not": {"required": ["view"], "properties": {"view": {"properties": {"source": {"const": "dashboard"}}}}}},
+            "then": {"properties": {"capabilities": {"not": {"contains": {"const": "codex.read"}}}}}
+          }
+        },
+        {
+          "if": {"not": {"required": ["actions"]}},
+          "then": {"properties": {"capabilities": {"items": {"not": {"enum": ["scene.read", "nav.read", "nav.goto", "task.read"]}}}}}
+        },
+        {
+          "if": {"properties": {"plans": {"contains": {"properties": {"op": {"const": "task.patrol"}}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "task.patrol"}}}},
+          "else": {"if": {"not": {"required": ["actions"]}}, "then": {"properties": {"capabilities": {"not": {"contains": {"const": "task.patrol"}}}}}}
+        },
+        {
+          "if": {"properties": {"plans": {"contains": {"properties": {"op": {"const": "task.daily"}}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "task.daily"}}}},
+          "else": {"if": {"not": {"required": ["actions"]}}, "then": {"properties": {"capabilities": {"not": {"contains": {"const": "task.daily"}}}}}}
+        },
+        {
+          "if": {"properties": {"plans": {"contains": {"properties": {"op": {"const": "task.mail"}}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "task.mail"}}}},
+          "else": {"if": {"not": {"required": ["actions"]}}, "then": {"properties": {"capabilities": {"not": {"contains": {"const": "task.mail"}}}}}}
+        },
+        {
+          "if": {"properties": {"plans": {"contains": {"properties": {"op": {"const": "task.home"}}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "task.home"}}}},
+          "else": {"properties": {"capabilities": {"not": {"contains": {"const": "task.home"}}}}}
+        }
+      ]
+    },
+    "v1Expression": {"properties": {"field": {"not": {"enum": ["x", "y"]}}, "left": {"$ref": "#/$defs/v1Expression"}, "right": {"$ref": "#/$defs/v1Expression"}}},
+    "v1Nodes": {
+      "additionalProperties": {
+        "properties": {
+          "page": {"$ref": "#/$defs/v1Page"},
+          "where": {"not": {"required": ["enemyBar"]}},
+          "condition": {"$ref": "#/$defs/v1Expression"},
+          "values": {"additionalProperties": {"$ref": "#/$defs/v1Expression"}}
+        },
+        "if": {"properties": {"op": {"const": "scene.select"}}},
+        "then": {"properties": {"routes": {"propertyNames": {"$ref": "#/$defs/v1Page"}}}}
+      }
+    },
+    "v1Page": {"enum": ["ap.world", "ap.menu", "ap.map", "ap.region"]},
+    "dashboardId": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}(?![\\s\\S])"},
+    "dashboardLabel": {"$ref": "#/$defs/label", "pattern": "^(?![\\s\\S]*[\\r\\n])(?=\\s*\\S)"},
+    "dashboardNumber": {"type": "integer", "minimum": 0, "maximum": 1000000},
+    "dashboardBlock": {
+      "type": "object",
+      "required": ["key", "label", "kind"],
+      "unevaluatedProperties": false,
+      "properties": {"key": {"$ref": "#/$defs/dashboardId"}, "label": {"$ref": "#/$defs/dashboardLabel"}, "kind": {"type": "string"}},
+      "oneOf": [
+        {"required": ["initial"], "properties": {"kind": {"const": "toggle"}, "initial": {"type": "boolean"}}},
+        {
+          "required": ["min", "max", "initial"],
+          "properties": {
+            "kind": {"const": "number"},
+            "min": {"$ref": "#/$defs/dashboardNumber"},
+            "max": {"$ref": "#/$defs/dashboardNumber"},
+            "initial": {"$ref": "#/$defs/dashboardNumber"}
+          }
+        },
+        {
+          "required": ["choices", "initial"],
+          "properties": {
+            "kind": {"const": "select"},
+            "choices": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/dashboardLabel"}, "uniqueItems": true},
+            "initial": {"type": "integer", "minimum": 0, "maximum": 31}
+          },
+          "allOf": [
+            {"if": {"properties": {"initial": {"const": 1}}}, "then": {"properties": {"choices": {"minItems": 2}}}},
+            {"if": {"properties": {"initial": {"const": 2}}}, "then": {"properties": {"choices": {"minItems": 3}}}},
+            {"if": {"properties": {"initial": {"const": 3}}}, "then": {"properties": {"choices": {"minItems": 4}}}},
+            {"if": {"properties": {"initial": {"const": 4}}}, "then": {"properties": {"choices": {"minItems": 5}}}},
+            {"if": {"properties": {"initial": {"const": 5}}}, "then": {"properties": {"choices": {"minItems": 6}}}},
+            {"if": {"properties": {"initial": {"const": 6}}}, "then": {"properties": {"choices": {"minItems": 7}}}},
+            {"if": {"properties": {"initial": {"const": 7}}}, "then": {"properties": {"choices": {"minItems": 8}}}},
+            {"if": {"properties": {"initial": {"const": 8}}}, "then": {"properties": {"choices": {"minItems": 9}}}},
+            {"if": {"properties": {"initial": {"const": 9}}}, "then": {"properties": {"choices": {"minItems": 10}}}},
+            {"if": {"properties": {"initial": {"const": 10}}}, "then": {"properties": {"choices": {"minItems": 11}}}},
+            {"if": {"properties": {"initial": {"const": 11}}}, "then": {"properties": {"choices": {"minItems": 12}}}},
+            {"if": {"properties": {"initial": {"const": 12}}}, "then": {"properties": {"choices": {"minItems": 13}}}},
+            {"if": {"properties": {"initial": {"const": 13}}}, "then": {"properties": {"choices": {"minItems": 14}}}},
+            {"if": {"properties": {"initial": {"const": 14}}}, "then": {"properties": {"choices": {"minItems": 15}}}},
+            {"if": {"properties": {"initial": {"const": 15}}}, "then": {"properties": {"choices": {"minItems": 16}}}},
+            {"if": {"properties": {"initial": {"const": 16}}}, "then": {"properties": {"choices": {"minItems": 17}}}},
+            {"if": {"properties": {"initial": {"const": 17}}}, "then": {"properties": {"choices": {"minItems": 18}}}},
+            {"if": {"properties": {"initial": {"const": 18}}}, "then": {"properties": {"choices": {"minItems": 19}}}},
+            {"if": {"properties": {"initial": {"const": 19}}}, "then": {"properties": {"choices": {"minItems": 20}}}},
+            {"if": {"properties": {"initial": {"const": 20}}}, "then": {"properties": {"choices": {"minItems": 21}}}},
+            {"if": {"properties": {"initial": {"const": 21}}}, "then": {"properties": {"choices": {"minItems": 22}}}},
+            {"if": {"properties": {"initial": {"const": 22}}}, "then": {"properties": {"choices": {"minItems": 23}}}},
+            {"if": {"properties": {"initial": {"const": 23}}}, "then": {"properties": {"choices": {"minItems": 24}}}},
+            {"if": {"properties": {"initial": {"const": 24}}}, "then": {"properties": {"choices": {"minItems": 25}}}},
+            {"if": {"properties": {"initial": {"const": 25}}}, "then": {"properties": {"choices": {"minItems": 26}}}},
+            {"if": {"properties": {"initial": {"const": 26}}}, "then": {"properties": {"choices": {"minItems": 27}}}},
+            {"if": {"properties": {"initial": {"const": 27}}}, "then": {"properties": {"choices": {"minItems": 28}}}},
+            {"if": {"properties": {"initial": {"const": 28}}}, "then": {"properties": {"choices": {"minItems": 29}}}},
+            {"if": {"properties": {"initial": {"const": 29}}}, "then": {"properties": {"choices": {"minItems": 30}}}},
+            {"if": {"properties": {"initial": {"const": 30}}}, "then": {"properties": {"choices": {"minItems": 31}}}},
+            {"if": {"properties": {"initial": {"const": 31}}}, "then": {"properties": {"choices": {"minItems": 32}}}}
+          ]
+        },
+        {
+          "required": ["initial"],
+          "properties": {
+            "kind": {"const": "text"},
+            "initial": {"type": "string", "maxLength": 80, "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u202A-\\u202E\\u2066-\\u2069]*(?![\\s\\S])"}
+          }
+        },
+        {
+          "required": ["choices"],
+          "properties": {
+            "kind": {"enum": ["checklist", "queue"]},
+            "choices": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/dashboardLabel"}, "uniqueItems": true}
+          }
+        },
+        {
+          "required": ["columns", "rows"],
+          "properties": {
+            "kind": {"const": "table"},
+            "columns": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/dashboardLabel"}, "uniqueItems": true},
+            "rows": {"type": "array", "minItems": 1, "maxItems": 512, "items": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/dashboardLabel"}}}
+          },
+          "allOf": [
+            {"if": {"properties": {"columns": {"minItems": 1, "maxItems": 1}}}, "then": {"properties": {"rows": {"items": {"minItems": 1, "maxItems": 1}}}}},
+            {"if": {"properties": {"columns": {"minItems": 2, "maxItems": 2}}}, "then": {"properties": {"rows": {"items": {"minItems": 2, "maxItems": 2}}}}},
+            {"if": {"properties": {"columns": {"minItems": 3, "maxItems": 3}}}, "then": {"properties": {"rows": {"items": {"minItems": 3, "maxItems": 3}}}}},
+            {"if": {"properties": {"columns": {"minItems": 4, "maxItems": 4}}}, "then": {"properties": {"rows": {"items": {"minItems": 4, "maxItems": 4}}}}},
+            {"if": {"properties": {"columns": {"minItems": 5, "maxItems": 5}}}, "then": {"properties": {"rows": {"items": {"minItems": 5, "maxItems": 5}}}}},
+            {"if": {"properties": {"columns": {"minItems": 6, "maxItems": 6}}}, "then": {"properties": {"rows": {"items": {"minItems": 6, "maxItems": 6}}}}},
+            {"if": {"properties": {"columns": {"minItems": 7, "maxItems": 7}}}, "then": {"properties": {"rows": {"items": {"minItems": 7, "maxItems": 7}}}}},
+            {"if": {"properties": {"columns": {"minItems": 8, "maxItems": 8}}}, "then": {"properties": {"rows": {"items": {"minItems": 8, "maxItems": 8}}}}}
+          ]
+        },
+        {
+          "required": ["text"],
+          "properties": {
+            "kind": {"const": "note"},
+            "text": {
+              "type": "string",
+              "maxLength": 500,
+              "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u202A-\\u202E\\u2066-\\u2069]+(?![\\s\\S])",
+              "allOf": [{"pattern": "\\S"}]
+            }
+          }
+        },
+        {"properties": {"kind": {"enum": ["codex", "map"]}}}
+      ]
+    },
+    "dashboardLayer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/dashboardId"},
+        "label": {"$ref": "#/$defs/dashboardLabel"},
+        "mapId": {"$ref": "#/$defs/navMap"},
+        "mapVersion": {"$ref": "#/$defs/dashboardLabel"},
+        "color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$", "maxLength": 7},
+        "kind": {"enum": ["pins", "line", "area"]},
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0, "maximum": 32768}}
+        }
+      },
+      "required": ["id", "label", "mapId", "mapVersion", "color", "kind", "points"],
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "line"}}}, "then": {"properties": {"points": {"minItems": 2}}}},
+        {"if": {"properties": {"kind": {"const": "area"}}}, "then": {"properties": {"points": {"minItems": 3}}}}
+      ]
+    },
+    "dashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": {"const": "dashboard"},
+        "tabs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "label": {"$ref": "#/$defs/dashboardLabel"},
+              "blocks": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/dashboardBlock"}, "uniqueItems": true}
+            },
+            "required": ["label", "blocks"]
+          }
+        },
+        "layers": {"type": "array", "minItems": 0, "maxItems": 64, "items": {"$ref": "#/$defs/dashboardLayer"}, "uniqueItems": true}
+      },
+      "required": ["source", "tabs", "layers"],
+      "description": "仅 V2。需 state.write，图鉴块另需 codex.read，有图层另需 map.layer。作者工具复核全局块键、图层 ID、点数总和、数值范围和选项索引。",
+      "if": {"properties": {"layers": {"minItems": 1}}},
+      "then": {
+        "properties": {
+          "tabs": {
+            "contains": {"properties": {"blocks": {"contains": {"properties": {"kind": {"const": "map"}}}}}},
+            "maxContains": 1,
+            "items": {"properties": {"blocks": {"contains": {"properties": {"kind": {"const": "map"}}}, "minContains": 0, "maxContains": 1}}}
+          }
+        }
+      },
+      "else": {"properties": {"tabs": {"not": {"contains": {"properties": {"blocks": {"contains": {"properties": {"kind": {"const": "map"}}}}}}}}}}
+    },
     "key": {
       "type": "string",
       "pattern": "^(?!(?:constructor|prototype)$)[a-zA-Z][a-zA-Z0-9_]{0,31}$"
@@ -270,54 +386,25 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "type": {
-              "const": "integer"
-            },
-            "min": {
-              "$ref": "#/$defs/integer"
-            },
-            "max": {
-              "$ref": "#/$defs/integer"
-            },
-            "default": {
-              "$ref": "#/$defs/integer"
-            },
-            "label": {
-              "$ref": "#/$defs/label"
-            }
+            "type": {"const": "integer"},
+            "min": {"$ref": "#/$defs/integer"},
+            "max": {"$ref": "#/$defs/integer"},
+            "default": {"$ref": "#/$defs/integer"},
+            "label": {"$ref": "#/$defs/label"}
           },
-          "required": [
-            "type",
-            "min",
-            "max",
-            "default",
-            "label"
-          ]
+          "required": ["type", "min", "max", "default", "label"]
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "properties": {
-            "type": {
-              "const": "boolean"
-            },
-            "default": {
-              "type": "boolean"
-            },
-            "label": {
-              "$ref": "#/$defs/label"
-            }
-          },
-          "required": [
-            "type",
-            "default",
-            "label"
-          ]
+          "properties": {"type": {"const": "boolean"}, "default": {"type": "boolean"}, "label": {"$ref": "#/$defs/label"}},
+          "required": ["type", "default", "label"]
         }
       ]
     },
     "scenePage": {
-      "enum": ["ap.world", "ap.menu", "ap.map", "ap.region"]
+      "description": "ap.mail、ap.daily、ap.title 仅限 V2。",
+      "enum": ["ap.world", "ap.menu", "ap.map", "ap.region", "ap.mail", "ap.daily", "ap.title"]
     },
     "sceneLimit": {
       "type": "integer", "minimum": 1, "maximum": 3
@@ -332,9 +419,10 @@
     },
     "worldSignals": {
       "type": "object", "minProperties": 1, "additionalProperties": false,
-      "description": "仅在无遮挡且有小地图的大世界同一帧比较全部指定项。true 表示识别到，false 仅表示未识别到。未指定项忽略。",
+      "description": "仅在无遮挡且有小地图的大世界同一帧比较全部指定项。true 表示识别到，false 仅表示未识别到。未指定项忽略。V2 的 enemyBar 只接受 true，不能与 combat 为 false 同用。",
       "properties": {
         "combat": { "type": "boolean", "description": "识别到战斗迹象或首领血条。" },
+        "enemyBar": { "const": true, "description": "仅 V2。识别到敌方血条，只接受 true。" },
         "bossBar": { "type": "boolean", "description": "识别到首领血条，会同时命中 combat。" },
         "skillHud": { "type": "boolean", "description": "步行技能栏可见。排除骑乘和飞行，不判断技能冷却。" },
         "mounted": { "type": "boolean", "description": "识别到骑乘或飞行。" },
@@ -344,6 +432,7 @@
       "not": {
         "anyOf": [
           { "required": ["mounted", "flying"], "properties": { "mounted": { "const": false }, "flying": { "const": true } } },
+          { "required": ["combat", "enemyBar"], "properties": { "combat": { "const": false } } },
           { "required": ["combat", "bossBar"], "properties": { "combat": { "const": false }, "bossBar": { "const": true } } },
           { "required": ["skillHud", "mounted"], "properties": { "skillHud": { "const": true }, "mounted": { "const": true } } },
           { "required": ["skillHud", "flying"], "properties": { "skillHud": { "const": true }, "flying": { "const": true } } }
@@ -380,7 +469,7 @@
               "$ref": "#/$defs/key"
             }
           },
-          "description": "等待指定页面，连续确认后走 onMatch，全部尝试超时后走 onTimeout。每次等待 1000 至 10000 毫秒，stableFrames 与 attempts 默认为 1。",
+          "description": "等待指定页面，连续确认后走 onMatch，全部尝试超时后走 onTimeout。ap.mail、ap.daily、ap.title 仅限 V2。每次等待 1000 至 10000 毫秒，stableFrames 与 attempts 默认为 1。",
           "required": [
             "op",
             "page",
@@ -394,7 +483,7 @@
           "properties": {
             "op": { "const": "scene.select" },
             "routes": {
-              "type": "object", "minProperties": 2, "maxProperties": 4,
+              "type": "object", "minProperties": 2, "maxProperties": 7,
               "propertyNames": { "$ref": "#/$defs/scenePage" },
               "additionalProperties": { "$ref": "#/$defs/key" }
             },
@@ -403,7 +492,7 @@
             "attempts": { "$ref": "#/$defs/sceneLimit" },
             "onTimeout": { "$ref": "#/$defs/key" }
           },
-          "description": "同一帧只认一个页面。连续确认后按 routes[页面标识] 跳转，全部尝试超时走 onTimeout。同一条路径的总等待上限为 30000 毫秒。",
+          "description": "同一帧只认一个页面。ap.mail、ap.daily、ap.title 仅限 V2。连续确认后按 routes[页面标识] 跳转，全部尝试超时走 onTimeout。同一条路径的总等待上限为 30000 毫秒。",
           "required": ["op", "routes", "timeoutMs", "onTimeout"]
         },
         {
@@ -440,7 +529,7 @@
             "onMismatch": { "$ref": "#/$defs/key" },
             "onTimeout": { "$ref": "#/$defs/key" }
           },
-          "description": "在指定地图上通过两帧小地图定位。observations[].location 含 mapId、mapVersion、线路坐标 x/y 和可空的场景米距离 distanceM。可指定 target，范围内走 onMatch，范围外走可选的 onMismatch。未确认走 onTimeout。无输入。",
+          "description": "在指定地图上通过两帧小地图定位。observations[].location 含 mapId、mapVersion、线路坐标 x/y 和可空的场景米距离 distanceM。V2 可用 ref 读取四舍五入的 x 或 y，必须提供整数 fallback。可指定 target，范围内走 onMatch，范围外走可选的 onMismatch。未确认走 onTimeout。无输入。",
           "dependentRequired": { "onMismatch": ["target"] },
           "required": ["op", "mapId", "mapVersion", "timeoutMs", "onMatch", "onTimeout"]
         },
@@ -563,7 +652,7 @@
       ]
     },
     "reference": {
-      "description": "ref 必须在同一入口的每条到达路径上先执行。available 表示有观察或任务记录。画面与定位支持 attempt。scene.match 和带目标的 nav.locate 支持 matched，后者可读 distanceM。task.result 可读 durationSec、retry、count、total，巡航及导航可读 skipped，领奖可读 received 和 nothingToClaim。秒和米向上取整，可能缺失的整数必须指定 fallback。",
+      "description": "ref 必须在同一入口的每条到达路径上先执行。available 表示有观察或任务记录。画面与定位支持 attempt。scene.match 和带目标的 nav.locate 支持 matched，后者可读 distanceM。task.result 可读 durationSec、retry、count、total，巡航及导航可读 skipped，领奖可读 received 和 nothingToClaim。仅 V2 可读 nav.locate 的 x、y，线路坐标四舍五入，缺失用 fallback。秒和米向上取整，可能缺失的整数必须指定 fallback。",
       "oneOf": [
         {
           "type": "object", "additionalProperties": false,
@@ -577,7 +666,7 @@
           "type": "object", "additionalProperties": false,
           "properties": {
             "ref": { "$ref": "#/$defs/key" },
-            "field": { "enum": ["durationSec", "retry", "count", "total", "skipped", "distanceM"] },
+            "field": { "enum": ["durationSec", "retry", "count", "total", "skipped", "distanceM", "x", "y"] },
             "fallback": { "$ref": "#/$defs/integer" }
           },
           "required": ["ref", "field", "fallback"]
@@ -642,107 +731,36 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "source": {
-              "const": "codex"
-            },
+            "source": {"const": "codex"},
             "filters": {
               "type": "array",
-              "items": {
-                "enum": [
-                  "owned",
-                  "unowned",
-                  "needStarBond",
-                  "unreached",
-                  "variant",
-                  "normal",
-                  "watched"
-                ]
-              },
+              "items": {"enum": ["owned", "unowned", "needStarBond", "unreached", "variant", "normal", "watched"]},
               "minItems": 1,
               "maxItems": 7,
               "uniqueItems": true
             },
-            "sort": {
-              "enum": [
-                "id",
-                "name",
-                "missing"
-              ]
-            }
+            "sort": {"enum": ["id", "name", "missing"]}
           },
           "description": "读取本地图鉴，组合筛选并独立保存关注列表。",
-          "required": [
-            "source",
-            "filters",
-            "sort"
-          ]
+          "required": ["source", "filters", "sort"]
         },
         {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "source": {
-              "const": "draft"
-            },
-            "groups": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/label"
-              },
-              "minItems": 1,
-              "maxItems": 16,
-              "uniqueItems": true
-            },
-            "slots": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 4
-            },
-            "choices": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/label"
-              },
-              "minItems": 1,
-              "maxItems": 32,
-              "uniqueItems": true
-            }
+            "source": {"const": "draft"},
+            "groups": {"type": "array", "items": {"$ref": "#/$defs/label"}, "minItems": 1, "maxItems": 16, "uniqueItems": true},
+            "slots": {"type": "integer", "minimum": 1, "maximum": 4},
+            "choices": {"type": "array", "items": {"$ref": "#/$defs/label"}, "minItems": 1, "maxItems": 32, "uniqueItems": true}
           },
           "description": "按分组和槽位编辑多份本地草稿，仅保存选项索引。",
-          "required": [
-            "source",
-            "groups",
-            "slots",
-            "choices"
-          ]
-        }
+          "required": ["source", "groups", "slots", "choices"]
+        },
+        {"$ref": "#/$defs/dashboard"}
       ]
     },
-    "parameters": {
-      "type": "object",
-      "propertyNames": {
-        "$ref": "#/$defs/key"
-      },
-      "minProperties": 0,
-      "maxProperties": 32,
-      "additionalProperties": {
-        "$ref": "#/$defs/parameter"
-      }
-    },
-    "outputs": {
-      "type": "object",
-      "propertyNames": {
-        "$ref": "#/$defs/key"
-      },
-      "minProperties": 0,
-      "maxProperties": 16,
-      "additionalProperties": {
-        "enum": [
-          "boolean",
-          "integer"
-        ]
-      }
-    },
+    "parameters": {"type": "object", "propertyNames": {"$ref": "#/$defs/key"}, "minProperties": 0, "maxProperties": 32, "additionalProperties": {"$ref": "#/$defs/parameter"}},
+    "outputs": {"type": "object", "propertyNames": {"$ref": "#/$defs/key"}, "minProperties": 0, "maxProperties": 16, "additionalProperties": {"enum": ["boolean", "integer"]}},
     "nodes": {
       "type": "object",
       "propertyNames": {

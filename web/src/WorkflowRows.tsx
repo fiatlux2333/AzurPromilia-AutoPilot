@@ -11,7 +11,7 @@ import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
 import { Dialog } from './ui'
 import { farmLoopSummary, WorkflowLoop, WorkflowRoutes } from './WorkflowRoutes'
-import { copy, fixedRoutes, insert, levelNames, packLabel, revisitModules, routeIssue, utilityKinds, workflowSelection, worldLevels, worldMaps, type Row } from './workflowPlan'
+import { copy, flatten, fixedRoutes, insert, levelNames, packLabel, revisitModules, routeIssue, utilityKinds, workflowSelection, worldLevels, worldMaps, type Row } from './workflowPlan'
 
 export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, home: Factory, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, egg: Egg, dailyChests: Package, worldLevel: MapPinned, shutdown: Power }
 type Props = {
@@ -60,6 +60,10 @@ export function WorkflowTaskDialog({ item, adding, close, save }: {
   </Dialog>
 }
 
+function millSummary(r: Row) {
+  return r.community && r.home?.modules.includes('mill') ? t('recipe.' + r.recipes[0]) + ' × ' + r.quantity : ''
+}
+
 export function Settings({ r, patch, direct, compact, startOne, configuring, editTask, chest }: {
   direct?: boolean; compact?: boolean; r: Row; patch: (edit: Partial<Row>) => void; startOne?: (item: Row) => void
   configuring?: boolean; editTask?: (item: Row) => void; chest?: DailyChestsPlan | null
@@ -82,6 +86,10 @@ export function Settings({ r, patch, direct, compact, startOne, configuring, edi
   function check(field: 'skip' | 'confirm' | 'resume' | 'high' | 'rescan' | 'autoVisit', key: string) {
     return <label><input type="checkbox" checked={!!r[field]} onChange={() => patch({ [field]: !r[field] })} />{t(key)}</label>
   }
+  if (r.community) return <>
+    <small>{[t('community.flowReadonly'), r.community.id, r.community.version, r.community.plan, millSummary(r)].filter(Boolean).join(' · ')}</small>
+    {check('skip', 'wf.skip')}
+  </>
   if (r.kind === 'shutdown') return <>{number('seconds', 15, 300, 'wf.powerDelay')}<small>{t('wf.powerHint')}</small></>
   if (routeTask && !r.sourcePack && !configuring) {
     const lines = workflowSelection(r, page.catalog, page.checked)
@@ -206,7 +214,7 @@ export function WorkflowRows(props: Props) {
         chests[chestMap ?? '']?.segments.find(s => s.id === r.route)?.title || r.route || t('dailyChests.all')].join(' · ')
       : r.kind === 'home' ? [r.rescan && t('hub.scan'), r.home?.harvest && t('hub.harvest'),
         ...r.home?.modules.map(m => t('hub.' + m) + (revisitModules(r.home!).includes(m) ? ` (${t('hub.repeat')})` : '')) ?? []].filter(Boolean).join(' · ') : ''
-    return [detail, r.kind !== 'patrol' && r.kind !== 'farm_shiny' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
+    return [detail, millSummary(r), r.kind !== 'patrol' && r.kind !== 'farm_shiny' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
       r.gap > 0 && t('wf.interval', { n: r.gap }), r.skip && t('wf.skip'), packLabel(r.sourcePack)].filter(Boolean).join(' · ')
   }
   return <div data-sort-list="" className="wf-list">{list.map((r, i) => {
@@ -241,7 +249,7 @@ export function WorkflowRows(props: Props) {
           {!power && <>
             <button disabled={!i} title={t('wf.previous')} onClick={() => move(i, i - 1)}><ArrowUp /></button>
             <button disabled={i === count - 1} title={t('wf.next')} onClick={() => move(i, i + 1)}><ArrowDown /></button>
-            <button title={t('wf.duplicate')} onClick={() => set([...list.slice(0, i + 1), copy(r), ...list.slice(i + 1)])}><Copy /></button>
+            <button disabled={flatten([r]).some(item => item.community)} title={t('wf.duplicate')} onClick={() => set([...list.slice(0, i + 1), copy(r), ...list.slice(i + 1)])}><Copy /></button>
           </>}
           <button title={t(loop ? 'wf.dissolve' : 'common.delete')} onClick={() => set(list.flatMap(s => s === r ? branch ? [] : r.body : [s]))}>
             <Trash2 />{loop && t('wf.dissolve')}</button>

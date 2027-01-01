@@ -103,42 +103,48 @@ internal sealed partial class Workbench
         string flag = Path.Combine(_root, "japanese-client.flag");
         var index = ReadHomeIndex(PathFor("home-index.json"));
         lock (_progress)
-        lock (_turnSave)
         {
-            // Flush against the old paths before publishing the new profile.
-            SaveHomeIndex();
-            SaveChestLedger();
-            if (!ReferenceEquals(_savedIndex, _homeSchedule.Index) || _chestLedger.PendingWrites().Length != 0)
-                throw new DataError("storage.io");
-            SaveTurn(true);
-            if (enabled)
+            lock (_turnSave)
             {
-                JsonFile.Save(file, next);
-                File.WriteAllText(flag, JapaneseClient.Version);
+                // Flush against the old paths before publishing the new profile.
+                SaveHomeIndex();
+                SaveChestLedger();
+                if (!ReferenceEquals(_savedIndex, _homeSchedule.Index) || _chestLedger.PendingWrites().Length != 0)
+                    throw new DataError("storage.io");
+                SaveTurn(true);
+                if (enabled)
+                {
+                    JsonFile.Save(file, next);
+                    File.WriteAllText(flag, JapaneseClient.Version);
+                }
+                else File.Delete(flag);
+                _communityLayers = [];
+                _settings = next;
+                UidMask.Enabled = next.MaskUid;
+                _savedIndex = _homeSchedule.Index = index;
+                _chestLedger = new();
+                _savedChests.Clear();
+                _chestDisplay = null;
+                _lastChestTarget = "";
+                _library = library;
+                _calibration = calibration;
             }
-            else File.Delete(flag);
-            _settings = next;
-            UidMask.Enabled = next.MaskUid;
-            _savedIndex = _homeSchedule.Index = index;
-            _chestLedger = new();
-            _savedChests.Clear();
-            _chestDisplay = null;
-            _lastChestTarget = "";
-            _library = library;
-            _calibration = calibration;
+            long generation;
+            lock (_control)
+            {
+                _intent++;
+                _sample = null;
+                LoadWikiMarks();
+                _homeAlarm.Cancel();
+                generation = _homeAlarm.Generation;
+                _cleared.Clear();
+                _chosenExe = null;
+                _chosenLauncher = null;
+                _exploration = null;
+            }
+            RestoreVisits(index, generation);
         }
-        lock (_control)
-        {
-            _intent++;
-            _sample = null;
-            LoadWikiMarks();
-            _homeAlarm.Cancel();
-            RestoreVisits(index);
-            _cleared.Clear();
-            _chosenExe = null;
-            _chosenLauncher = null;
-            _exploration = null;
-        }
+        LoadCommunityLayers();
         _log.Add("settings.saved", next.GameLocale);
     }
 }

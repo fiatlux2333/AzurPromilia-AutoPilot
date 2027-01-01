@@ -10,6 +10,7 @@ public sealed class HomeHub : IActivity
     private static readonly string[] Modules = ["seed", "craft", "cook", "smelt", "mill", "hatch", "textile"];
     private readonly Queue<IActivity> _steps = new();
     private readonly GameSession _game;
+    private readonly Func<bool>? _defer;
     private bool _partial;
     private int _actions;
     public string Label => "task.home";
@@ -27,9 +28,11 @@ public sealed class HomeHub : IActivity
             job.Recipes != null && HomeTask.Accepts(job with { Plugin = "mill" });
     }
 
-    public HomeHub(GameSession game, Job job, HomeBuildings buildings, HomeSchedule schedule, Action<HomeVisit> scheduleVisit)
+    public HomeHub(GameSession game, Job job, HomeBuildings buildings, HomeSchedule schedule, Action<HomeVisit> scheduleVisit,
+        int[]? pending = null, Func<bool>? defer = null)
     {
         _game = game;
+        _defer = defer;
         var h = job.Home!;
         if (job.Rescan || !buildings.Complete) buildings.Clear();
         var seed = h.Modules.Contains("seed") ? h.Seed : null;
@@ -57,7 +60,7 @@ public sealed class HomeHub : IActivity
                 continue;
             }
             var orders = module switch { "craft" => h.Craft, "cook" => h.Cook, "textile" => h.Textile, _ => h.Smelt };
-            _steps.Enqueue(new Smelt(game, orders, buildings, schedule, module, job.Building, repeat ? Plan : null, returnPage));
+            _steps.Enqueue(new Smelt(game, orders, buildings, schedule, module, job.Building, repeat ? Plan : null, returnPage, pending ?? []));
         }
         Count = _steps.Count;
     }
@@ -67,6 +70,11 @@ public sealed class HomeHub : IActivity
     {
         var step = _steps.Peek();
         var result = await step.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
+        if (_defer != null && result is StepResult.Partial or StepResult.Unavailable)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (_defer()) run.Stage("home.visitDeferred");
+        }
         if (result == StepResult.Unavailable || result == StepResult.Partial && step is Harvest or SeedAdd)
         {
             cancel.ThrowIfCancellationRequested();

@@ -70,7 +70,7 @@ export function Variables({ r, patch }: { r: Row; patch: (changes: Partial<Row>)
   }
   return <>
     {!!outputs(r).length && <small>{t('var.outputs')} · {outputs(r).map(f => t('var.' + f.key)).join('、')}</small>}
-    {!branch && options.map(target => (bindings[target] || fields.some(f => f.type === targets[target])) &&
+    {!branch && !r.community && options.map(target => (bindings[target] || fields.some(f => f.type === targets[target])) &&
       <label key={target}>{t('var.'+target)} · {t('var.bind')}{picker(bindings[target], next => {
         const changed = { ...bindings }
         if (next) changed[target] = next

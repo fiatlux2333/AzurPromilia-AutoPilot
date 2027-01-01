@@ -1,4 +1,5 @@
-import type { CodexEntry } from './model'
+import { initialDashboard, type DashboardState, type DashboardView } from './communityDashboardModel.ts'
+import type { CodexEntry, Job } from './model'
 
 export interface CommunityItem {
   id: string; version: string; digest: string; title: string; author: string; description: string
@@ -7,7 +8,7 @@ export interface CommunityItem {
 export interface CommunityRow { source: 'local' | 'hub'; item: CommunityItem; enabled: boolean; blocked: boolean }
 export type CommunityKey = { source: CommunityRow['source']; digest: string }
 export interface CommunityList { installed: CommunityRow[]; available: CommunityItem[] }
-export type CommunityState = string[] | number[][]
+export type CommunityState = string[] | number[][] | DashboardState
 type Param = { label: string; type: 'integer' | 'boolean'; min?: number; max?: number; default: number | boolean }
 export type Args = Record<string, number | boolean>
 export type Presets = Record<string, Args[]>
@@ -25,7 +26,7 @@ export type Outcome = { status: 'success' | 'partial' | 'confirmation'; values: 
   patrol?: Patrol & { token: string; name: string; points: number; flight: boolean; teleport: boolean
     mapVersion: string; target?: Target<number> | null } | null
   observations?: (SceneObservation | TaskObservation)[] }
-type Signals = Partial<Record<'combat' | 'bossBar' | 'skillHud' | 'mounted' | 'flying' | 'interact', boolean>>
+type Signals = ({ enemyBar: true; combat?: true } | { enemyBar?: never; combat?: boolean }) & Partial<Record<'bossBar' | 'skillHud' | 'mounted' | 'flying' | 'interact', boolean>>
 type SceneNode = { timeoutMs: number | { param: string }; stableFrames?: number; attempts?: number; onTimeout: string }
 type Target<T> = { x: T; y: T; radiusM: T }
 type NavStep = { mapId: string; mapVersion: string; target?: Target<number> }
@@ -88,10 +89,16 @@ export function observationPlan(action: Action, args: Args) {
   return { budget, steps: [...steps.entries()], patrols, destinations, rewards, results }
 }
 export type Filter = 'unowned' | 'owned' | 'unreached' | 'needStarBond' | 'variant' | 'normal' | 'watched'
-export type CommunityView = { source: 'codex'; filters: Filter[]; sort: 'id' | 'missing' | 'name' }
+export type CommunityView = DashboardView | { source: 'codex'; filters: Filter[]; sort: 'id' | 'missing' | 'name' }
   | { source: 'draft'; groups: string[]; slots: number; choices: string[] }
+export type CommunityPlan = { id: string; label: string } & (
+  | { op: 'task.patrol'; mapId: 'sprout-valley' | 'felis'; routeId: string }
+  | { op: 'task.daily' | 'task.mail' }
+  | { op: 'task.home'; module: 'mill'; recipe: number; quantity: number; revisit: boolean }
+  | { op: 'task.home'; module: 'hatch'; revisit: boolean }
+)
 export interface CommunityPanel {
-  program: { actions: Record<string, Action>; view?: CommunityView; presets?: boolean }
+  program: { schemaVersion?: 1 | 2; plans?: CommunityPlan[] | null; actions: Record<string, Action>; view?: CommunityView; presets?: boolean }
   presets?: Presets
   presetRevision?: string
   entries?: CodexEntry[]
@@ -100,8 +107,18 @@ export interface CommunityPanel {
 }
 export type CommunityRequest = { action: 'list' | 'refresh' } | { action: 'download'; digest: string }
   | (CommunityKey & ({ action: 'enable' | 'disable' | 'remove' | 'open' }
+    | { action: 'authorizePlan'; plan: string }
+    | { action: 'applyLayerUpdate'; targetDigest: string }
     | { action: 'save'; state: CommunityState; revision: string }
     | { action: 'savePresets'; state: Presets; revision: string }))
+
+export function authorizedJob(data: CommunityPanel | CommunityList | Job, row: CommunityRow, plan: string) {
+  if (!('plugin' in data)) throw new Error('community.schema')
+  const binding = data.community
+  if (!binding || binding.source !== row.source || binding.digest !== row.item.digest || binding.plan !== plan)
+    throw new Error('community.expired')
+  return data
+}
 
 export function defaults(action: Action): Args {
   return Object.fromEntries(Object.entries(action.parameters).map(([k, p]) => [k, p.default]))
@@ -123,7 +140,29 @@ export function validArgs(action: Action, args: Args) {
 
 export function initialPanel(panel: CommunityPanel): CommunityState {
   const view = panel.program.view
-  return panel.state ?? (view?.source === 'draft' ? [Array(view.slots * view.groups.length).fill(0)] : [])
+  if (panel.state == null) {
+    if (view?.source === 'dashboard') return initialDashboard(view)
+    return view?.source === 'draft' ? [Array(view.slots * view.groups.length).fill(0)] : []
+  }
+  if (!panel.entries || !view || view.source === 'draft') return panel.state
+  const available = new Set(panel.entries.map(entry => entry.id))
+  // Keep the original reference unless the next explicit save will remove stale watches.
+  function current(watched: string[]) {
+    const valid = watched.filter(id => available.has(id))
+    return valid.length === watched.length ? watched : valid
+  }
+  if (view.source === 'codex') return current(panel.state as string[])
+
+  let state = panel.state as DashboardState
+  for (const { blocks } of view.tabs) for (const block of blocks) {
+    if (block.kind !== 'codex') continue
+    const watched = state[block.key] as string[]
+    const valid = current(watched)
+    if (valid === watched) continue
+    if (state === panel.state) state = { ...state }
+    state[block.key] = valid
+  }
+  return state
 }
 
 export function codexCards(rows: CodexEntry[], watched: string[], query: string, filters: Filter[], sort: string) {
@@ -141,4 +180,12 @@ export function codexCards(rows: CodexEntry[], watched: string[], query: string,
 
 export function copyDraft(drafts: number[][], index: number) {
   return [...drafts, [...drafts[index]]]
+}
+
+export function toggleFilter(filters: Filter[], key: Filter) {
+  if (filters.includes(key)) return filters.filter(f => f !== key)
+  const opposite: Partial<Record<Filter, Filter>> = {
+    owned: 'unowned', unowned: 'owned', variant: 'normal', normal: 'variant',
+  }
+  return [...filters.filter(f => f !== opposite[key]), key]
 }

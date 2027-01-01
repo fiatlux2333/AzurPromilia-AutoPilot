@@ -8,15 +8,21 @@ public sealed partial class HomeBuildings
 {
     internal static string? Bottom(Scene scene) => scene.Hits.Keys.FirstOrDefault(k => k.StartsWith("buildingBottom.", StringComparison.Ordinal));
 
+    private static void ScrollDown(GameSession game, Scene scene, RunContext run, bool retracing) =>
+        game.Act(run, scene, new(InputKind.Scroll, From: scene.Hits["buildingList"].Center,
+            Value: retracing || scene.Hits.ContainsKey("buildingGeometry") ? -120 : -240), 850);
+
     // A cached jump can skip the target. Retry once from the top without the offset.
     internal struct Jump
     {
         private int _target;
         private bool _walk;
 
+        internal void Next(GameSession game, Scene scene, RunContext run) => ScrollDown(game, scene, run, _walk);
+
         internal bool Start(GameSession game, Scene scene, RunContext run, int target, int steps)
         {
-            if (_walk || steps is <= 0 or > 36) return false;
+            if (_walk || steps is <= 0 or > 36 || scene.Hits.ContainsKey("buildingGeometry")) return false;
             _target = target;
             game.Act(run, scene, new(InputKind.Scroll, From: scene.Hits["buildingList"].Center, Value: -240 * steps), 1200);
             return true;
@@ -35,7 +41,7 @@ public sealed partial class HomeBuildings
 
         internal bool Retry(GameSession game, Scene scene, RunContext run, bool end, ref int scrolls, ref string? bottom)
         {
-            if (_target == 0 || _walk) return false;
+            if (_walk || _target == 0 && !Lost(scene)) return false;
             if (!end && scene.Hits.Keys.Where(k => k.StartsWith("cell.", StringComparison.Ordinal))
                 .Select(k => int.TryParse(k.AsSpan(5), out int n) ? n : 0).DefaultIfEmpty().Min() <= _target) return false;
             _walk = true;
@@ -46,6 +52,8 @@ public sealed partial class HomeBuildings
         }
     }
 
+    internal static bool Lost(Scene scene) => !scene.Hits.Keys.Any(k => k.StartsWith("row.", StringComparison.Ordinal));
+
     internal bool Scan(GameSession game, Scene scene, RunContext run, HomeSchedule schedule)
     {
         if (!NewScanFrame(scene.FrameId)) return false;
@@ -54,12 +62,19 @@ public sealed partial class HomeBuildings
         run.Status("home.scanning");
         if (_anchor == null && !hits.ContainsKey("buildingTop"))
         {
+            if (!CanReturnToTop()) { Clear(); return true; }
             game.Act(run, scene, new(InputKind.Scroll, From: center, Value: 2400), 1100);
             return false;
         }
         var row = _anchor != null && hits.ContainsKey(_anchor) ? _anchor :
             hits.Keys.FirstOrDefault(k => k.StartsWith("row.", StringComparison.Ordinal));
-        if (row != null) ObservePosition(row, hits[row].Center.Y, Math.Max(2, hits["buildingList"].Height / 100));
+        if (row == null)
+        {
+            if (!Retrace()) return true;
+            game.Act(run, scene, new(InputKind.Scroll, From: center, Value: 2400), 1100);
+            return false;
+        }
+        ObservePosition(row, hits[row].Center.Y, Math.Max(2, hits["buildingList"].Height / 100));
         foreach (var key in hits.Keys) Add(key, _scrolls);
         if (ObserveRows(Bottom(scene), game.BuildingRowMoved || hits.ContainsKey("shortRow")))
         {
@@ -73,8 +88,7 @@ public sealed partial class HomeBuildings
                 .Select(p => $"{p.Key.Kind} NO.{p.Key.Number}@{p.Value}" + (_covered.ContainsKey(p.Key.Number) ? " (history)" : ""))));
             return true;
         }
-        if (row == null) return false;
-        game.Act(run, scene, new(InputKind.Scroll, From: center, Value: -240), 850);
+        ScrollDown(game, scene, run, _retraced);
         return false;
     }
 }

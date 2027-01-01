@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, CircleCheck, Monitor, Volume1, Volume2, VolumeX } from 'lucide-react'
 import { currentControlEpoch, receive, request, useActive, useSnapshot } from './bridge'
-import type { GameVolume, SessionCheck } from './model'
+import type { GameVolume, SessionCheck, Settings } from './model'
 import { t, windowsDetail } from './text'
 import { Dialog, notify, report, Switch } from './ui'
 import { useWorkspace } from './workspace'
@@ -119,8 +119,8 @@ export function SessionSwitch() {
   </>
 }
 
-export function SessionRestore({ clean, change, pads, changePads }: {
-  clean: boolean; change: (value: boolean) => void; pads: boolean; changePads: (value: boolean) => void
+export function SessionRestore({ settings, update }: {
+  settings: Settings; update: (fields: Partial<Settings>) => void
 }) {
   const { home, resources, starting } = useWorkspace()
   const active = useActive()
@@ -149,8 +149,11 @@ export function SessionRestore({ clean, change, pads, changePads }: {
   }
   return <section className="panel panel-section stack">
     <strong>{t('session.check')}</strong>
-    <Switch label={t('session.clean')} help={t('session.cleanHelp')} checked={clean} onChange={change} />
-    <Switch label={t('session.padTitle')} help={t('session.padHelp')} checked={pads} onChange={changePads}
+    <Switch label={t('session.clean')} help={t('session.cleanHelp')} checked={settings.sessionClean !== false}
+      onChange={sessionClean => update({ sessionClean })} />
+    <Switch label={t('session.normalizePriority')} help={t('session.normalizePriorityHelp')} checked={settings.normalizeSessionPriority !== false}
+      onChange={normalizeSessionPriority => update({ normalizeSessionPriority })} />
+    <Switch label={t('session.padTitle')} help={t('session.padHelp')} checked={!!settings.sessionPads} onChange={sessionPads => update({ sessionPads })}
       disabled={!!home?.sessionChild || busy || starting} />
     <div className="h-stack">
       <small>{t(padStatus)}</small>

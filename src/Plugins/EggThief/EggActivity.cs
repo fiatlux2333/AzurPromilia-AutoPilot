@@ -477,7 +477,9 @@ public sealed partial class EggActivity : IActivity
         }
         bool noPrompt = ground && prompt.Rows == 0 && !fix.Ambiguous && fix.Score >= .45 &&
             frame.CapturedMs >= _menuUntil;
-        if (noPrompt && !_facingTapped && _steps == 0 && _turns == 0 && !walkingIn &&
+        // On a rear landing let the normal camera turn run before choosing a movement key.
+        if (noPrompt && !_facingTapped && _steps == 0 && !walkingIn &&
+            FineApproach.ReadyForLandingTap(yaw, _turns, run.NowMs + 1600 < _deadline) &&
             FineApproach.LandingKeys(distance, bearing, Geometry.Bearing(p, Aim), camera, scene.HeadingDeg) is { } keys)
         {
             token.ThrowIfCancellationRequested();
@@ -570,18 +572,21 @@ public sealed partial class EggActivity : IActivity
             !perched && !stalled && !exhausted && !fix.Ambiguous && fix.Score >= .60 &&
             reliableView && yaw is >= -30 and <= 30 && distance <= 1.6
             ? _fine.HoverArrow(here, Aim) : null;
+        bool forwardDrop = direct && arrow is double stableHeading &&
+            _fine.ForwardLanding(here, p, Aim, stableHeading, _leg.Narrow);
         bool close = (!direct || inZone && facingIn) && arrow is double forward && _fine.CloseLanding(here, p, Aim, forward);
         // With a reliable near view, turn the camera first and advance along it.
         // Never steer toward a lateral offset just to improve the last few centimetres.
         var aim = direct && distance > 1.6 ? _fine.LineUp(here, Aim, _inbound) :
+            direct && _stage == Stage.Center ? _fine.DescentAim(here, Aim) :
             hover && !offset && yaw is >= -30 and <= 30 && _steps < 8
                 ? _fine.Approach(here, Aim, _leg.Narrow) : Aim;
         var pulse = _fine.Plan(here, aim, direction, _steps, precise && !walkingIn,
             canFace && (ground || direct || hover && !offset && distance <= 1.6));
         bool stopShort = direct && !close && _fine.HoldBeforeCrossing(here, p, Aim, _inbound, arrow, pulse);
-        if (hover && (normalDrop || nearby || close || stopShort))
+        if (hover && (normalDrop || forwardDrop || nearby || close || stopShort))
         {
-            string reason = normalDrop ? "normal" : close ? "close" : stopShort ? "hold" : perched ? "perched" : exhausted ? "limit" : "stalled";
+            string reason = normalDrop ? "normal" : forwardDrop ? "forward" : close ? "close" : stopShort ? "hold" : perched ? "perched" : exhausted ? "limit" : "stalled";
             double toNest = _atlas.DistanceMeters(here, Current.At);
             string forecast = "";
             if (scene.HeadingDeg is double heading)
@@ -714,7 +719,7 @@ public sealed partial class EggActivity : IActivity
     private async ValueTask<StepResult> CheckReward(Frame frame, RunContext run, CancellationToken token)
     {
         _nextRead = frame.CapturedMs + 250;
-        var receipt = await _reader.Reward(frame, token).ConfigureAwait(false);
+        var receipt = await _reader.Reward(frame, token, _before).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (!Usable(frame, run)) return StepResult.Continue;
         if (receipt.ChangedFrom(_before!) is not { } area)

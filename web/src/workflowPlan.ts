@@ -21,6 +21,7 @@ export function worldLevels(id?: string) {
   return region ? levelNames.slice(0, region.maxLevel).map((_, i) => i + 1) : []
 }
 export type Row = {
+  community?: Job['community']
   sourcePack?: Job['sourcePack']
   targets?: string[]
   home?: Job['home']
@@ -261,6 +262,18 @@ export function parseLibrary(raw: string) {
   }
   return { plans, selected, importedQueue }
 }
+export function needsGrantStorage(data: Library) {
+  return data.plans.some(p => flatten(p.rows).some(r => r.community))
+}
+// A damaged current library must never fall back to an older executable plan.
+export function restoreLibrary(current: string | null, legacy: string | null) {
+  if (current !== null) return { data: parseLibrary(current) }
+  if (legacy === null) return {}
+  const data = parseLibrary(legacy)
+  // Preserve the original queue migration flag and pending home notices verbatim.
+  return { data, migrate: needsGrantStorage(data) ? legacy : undefined }
+}
+
 export function dismissMigration({ plans, selected }: Library): Library {
   return { selected, plans: plans.map(p => {
     if (p.id !== selected) return p
@@ -310,7 +323,9 @@ export function attendedIssue(plan: Plan) {
     rows.some(r => r.kind === 'patrol' && r.confirm) ? 'cli.confirm' : ''
 }
 export function copyRows(rows: Row[]) {
-  const ids = new Map(flatten(rows).map(r => [r.id, crypto.randomUUID()]))
+  const all = flatten(rows)
+  if (all.some(r => r.community)) throw new Error('community.flowLocked')
+  const ids = new Map(all.map(r => [r.id, crypto.randomUUID()]))
   const remap = (rule: Rule) => ({ ...rule, source: ids.get(rule.source) ?? rule.source })
   function clone(r: Row): Row {
     return { ...r, id: ids.get(r.id)!, body: r.body.map(clone), enabled: r.enabled && r.kind !== 'shutdown',
@@ -357,6 +372,19 @@ export function validFarmOptions(r: Pick<Job, 'smart' | 'collect' | 'soft' | 'de
     range(r.cooldown ?? 5, 0, 180) && range(r.dwell ?? 0, 0, 600)
 }
 
+function validCommunity(r: Row) {
+  const c = r.community
+  if (c === undefined) return true
+  return !!c && (c.source === 'local' || c.source === 'hub') &&
+    [c.id, c.version, c.plan, c.digest, c.grant].every(v => typeof v === 'string' && v.length > 0) &&
+    /^[a-f0-9]{32}$/.test(c.grant) && /^[a-f0-9]{64}$/.test(c.digest) &&
+    !r.sourcePack && !r.routeIds && !r.lines && !r.map && !r.resume &&
+    r.rounds === 1 && r.repeats === 1 && !r.gap && !r.binding && !r.bindings && !r.target &&
+    (r.kind === 'patrol' ? /^builtin-[a-f0-9]{12}$/.test(r.route) :
+      !r.route && (r.kind === 'daily' || r.kind === 'mail' || r.kind === 'home' &&
+        r.home?.modules?.length === 1 && ['mill', 'hatch'].includes(r.home.modules[0])))
+}
+
 export function valid(data: Library): boolean {
   const ids = new Set<string>()
   const routeList = (list: string[]) => Array.isArray(list) && list.length <= 256 &&
@@ -367,7 +395,7 @@ export function valid(data: Library): boolean {
     return true
   }
   function rows(list: Row[], depth: number, root = false): boolean {
-    return Array.isArray(list) && list.every((r, i) => r && unique(r.id) && ruleShape(r) && kinds.includes(r.kind) &&
+    return Array.isArray(list) && list.every((r, i) => r && unique(r.id) && validCommunity(r) && ruleShape(r) && kinds.includes(r.kind) &&
       (r.kind === 'home' ? validHome(r.home) && r.rounds > 0 : r.home === undefined) &&
       (r.kind === 'smelt' ? Array.isArray(r.orders) && r.orders.length === 12 && r.orders.every((o, index) =>
         o && range(o.recipe, -1, index < 8 ? 3 : 6) && range(o.quantity, 0, 500)) : r.orders === undefined) &&
@@ -451,6 +479,7 @@ export function invalidInfiniteFarm(rows: Row[], page: FarmLoop) {
 }
 export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summary[] = [],
   farmShiny?: { lines: Summary[]; loop: FarmLoop }) {
+  if (!flatten(plan.rows).every(validCommunity)) throw new Error('community.flowLocked')
   const page = farmShiny?.loop ?? defaultFarmLoop
   if (invalidInfiniteFarm(plan.rows, page)) throw new Error('wf.farmShinyUnbounded')
   const byId = new Map(routes.map(s => [s.id, s]))
@@ -461,7 +490,8 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
     if ([r.binding,r.when,...r.rules ?? [],...Object.values(r.bindings ?? {})].some(rule => rule && !available.has(rule.source))) throw new Error('wf.invalidVariable')
     if (r.kind !== 'wait') available.add(r.id)
     const first = jobs.length
-    const base: Job = { plugin: 'rewards', routeId: '', category: 'daily', rounds: r.rounds || 1, resume: false }
+    const base: Job = { plugin: 'rewards', routeId: '', category: r.community ? '' : 'daily',
+      ...(r.community && { community: r.community }), rounds: r.rounds || 1, resume: false }
     switch (r.kind) {
       case 'farm': {
         const compatible = (id: string) => {
@@ -562,7 +592,9 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
 // Compile once for both the confirmation and the ZIP. Keep only the shared loop parameters.
 export function playlistForExport(plan: Plan, patrol: Job[], routes: Summary[], lines: Summary[],
   { rounds, multi, cooldownMin }: FarmLoop) {
+  if (flatten(plan.rows).some(r => r.community)) throw new Error('community.flowLocked')
   const { jobs } = compile(plan, patrol, '', routes, { lines, loop: { rounds, multi, cooldownMin } })
+  if (jobs.some(j => j.community)) throw new Error('community.flowLocked')
   if (jobs.some(j => j.rounds === 0)) throw new Error('wf.infiniteExport')
   const byId = new Map(routes.map(route => [route.id, route]))
   // Match RoutePurpose.Named and the order in which the pack assigns filenames.
@@ -583,11 +615,12 @@ export function fromJob(job: Job): Row {
   return { ...item, enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
     ...(kind === 'farm_shiny' && (job.sourcePack ? { lines: job.lines?.slice(), intervalSec: job.intervalSec }
       : { ...(job.lines?.length ? { routeIds: [...job.lines] } : { map: job.farmMap }), loopSource: 'task' as const })),
+    ...(job.community && { community: { ...job.community } }),
     ...(job.sourcePack && { sourcePack: job.sourcePack }),
     ...(kind === 'farm' && job.farmSettings && { sharedFarm: true }),
     ...(kind === 'egg' && { map: job.category, targets: job.targets }),
     ...((kind === 'worldLevel' || kind === 'dailyChests' && job.category) && { map: job.category }),
-    ...(job.home && { home: structuredClone(job.home) }),
+    ...(job.home && { home: structuredClone({ ...job.home, seed: job.home.seed ?? undefined }) }),
     ...(job.orders && { orders: job.orders }),
     deathRetryCount:job.deathRetryCount,
     smart:job.smart, soft:job.soft, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: kind === 'farm_shiny' ? '' : job.routeId || '', rounds: job.rounds, resume: job.resume,
@@ -625,6 +658,7 @@ export function workflowFile(plan: Plan, clock: string): WorkflowFile {
     return { ...r, body: r.body.map(shared), ...(r.alternate && { alternate: r.alternate.map(shared) }) }
   }
   const rows = flatten(plan.rows)
+  if (rows.some(r => r.community)) throw new Error('community.flowLocked')
   const version = rows.some(r => r.kind === 'condition' || r.rules || r.bindings) ? 3 : rows.some(r => r.binding || r.when) ? 2 : 1
   if (rows.some(r => r.sourcePack || "hard" in r)) plan = { ...plan, rows: plan.rows.map(shared) }
   if (plan[homeMigration]) plan = { id: plan.id, name: plan.name, rows: plan.rows }
@@ -633,7 +667,13 @@ export function workflowFile(plan: Plan, clock: string): WorkflowFile {
 
 export function readWorkflow(text: string, plans: Plan[]) {
   let file: WorkflowFile
-  try { file = JSON.parse(text) }
+  // Exchange files must not carry grants, even in nested options or rule metadata.
+  try {
+    file = JSON.parse(text, (key, value) => {
+      if (key === 'community') throw new Error('wf.badFile')
+      return value
+    })
+  }
   catch { throw new Error('wf.badFile') }
   if (file?.format !== 'apap-next.workflow' || ![1,2,3].includes(file.version) ||
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||

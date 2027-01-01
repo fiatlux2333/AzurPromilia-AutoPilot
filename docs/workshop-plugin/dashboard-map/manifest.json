@@ -1,0 +1,13 @@
+{
+  "id": "example.dashboard-map",
+  "version": "1.0.0",
+  "title": "分段跟飞与图鉴清单",
+  "author": "APAP Example",
+  "description": "练习图层勾选、清单和排序。仅含示例坐标，不执行导航或游戏操作。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": {"plugin.json":"52325a5665971a973da948f4e4ee43e80e89c7966799291fe54b73870448f741"}
+}

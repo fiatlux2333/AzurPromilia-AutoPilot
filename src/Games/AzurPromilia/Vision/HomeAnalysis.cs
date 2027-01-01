@@ -96,7 +96,9 @@ internal sealed partial class ScreenAnalysis
                 }
             }
         }
-        if ((scope == "cookAmount" || Area("amount").Contains(box.Center)) && int.TryParse(text, out int count) && count > 0)
+        // Keep explicit zero as a rejected reading, distinct from an empty OCR result.
+        if ((scope is "amount" or "cookAmount" || scope == "all" && Area("amount").Contains(box.Center)) &&
+            int.TryParse(text, out int count) && count >= 0)
             hits["amount." + count] = box;
         if (!Area("buildingList").Contains(box.Center)) return;
         if (scanSmelt && scope == "all")
@@ -209,7 +211,8 @@ internal sealed partial class ScreenAnalysis
             if (hits.ContainsKey("homeEntry"))
                 hits["homeEntry"] = PointAt(Area("homeEntry").Center.X, Area("homeEntry").Center.Y - Px(34));
         }
-        if (hits.ContainsKey("buildingCheck") || hits.ContainsKey("farmTab") && hits.Keys.Any(k => k.StartsWith("buildingNo.", StringComparison.Ordinal)))
+        if (hits.ContainsKey("buildingCheck") || hits.ContainsKey("farmTab") &&
+            (hits.Keys.Any(k => k.StartsWith("buildingNo.", StringComparison.Ordinal)) || BuildingRow(frame) != null))
         {
             hits["buildingList"] = Area("buildingList");
             if (Shape("millIcon") is { } mill) hits["mill.template"] = mill;
@@ -319,23 +322,41 @@ internal sealed partial class ScreenAnalysis
             for (int i = 0; i < brightness.Length; i++)
                 if (slots[i] >= 0 && reference - brightness[i] > 10) hits["dimmed" + slots[i]] = hits["recipe" + slots[i]];
             foreach (string key in new[] { "minimum", "maximum", "plus" }) hits[key] = Area(key);
-            await RecognizeText("amount", token).ConfigureAwait(false);
-            CheckOne(Area("amount"));
+            await ReadAmount("amount", token).ConfigureAwait(false);
         }
     }
 
-    private void CheckOne(PixelRect box)
+    private async ValueTask ReadAmount(string scope, CancellationToken token)
     {
+        await RecognizeText(scope, token).ConfigureAwait(false);
+        var box = Area(scope);
+        if (box.Width < 2 || box.Height < 2) return;
         var center = box.Center;
-        int ink = 0, outside = 0;
+        int ink = 0, outside = 0, radius = 0;
         for (int dx = -43; dx <= 43; dx++)
         for (int dy = -10; dy <= 10; dy++)
         {
             if (ColorAt(center.X + Px(dx), center.Y + Px(dy)).G > 150) continue;
+            radius = Math.Max(radius, Math.Abs(dx));
             if (Math.Abs(dx) <= 4) ink++;
             else outside++;
         }
         if (ink >= 22 && outside < 4) hits["amount.1"] = box;
+        if (hits.Keys.Any(k => k.StartsWith("amount.", StringComparison.Ordinal))) return;
+
+        // The field already bounds a line. Bypass text detection when MAX leaves one small glyph.
+        var line = model?.Invoke()?.Read(pixels, box, token, singleLine: true);
+        bool single = radius is > 0 and <= 10 && ink + outside >= 22;
+        if (line is [{ Score: >= .90 } hit] && hit.Text.All(char.IsAsciiDigit) &&
+            int.TryParse(hit.Text, out int value) && value > 0 && (single ? hit.Text.Length == 1 : radius > 10 && value >= 10))
+        {
+            hits["amount." + value] = box;
+            return;
+        }
+        var crop = single ? new PixelRect(center.X - Px(15), center.Y - Px(18), Px(30), Px(36)).Intersect(box) : box;
+        string retry = await ReadCard(crop, single ? 3 : 1, token).ConfigureAwait(false);
+        if (MillView.RetryAmount(line is [var first] ? first.Text : "", retry, single) is int result)
+            hits["amount." + result] = box;
     }
 
     private void CheckMaterial(PixelRect stock)
@@ -439,6 +460,7 @@ internal sealed partial class ScreenAnalysis
         // A neighbouring NO label anchors the row even when a product covers the target's own label.
         var anchors = hits.Where(h => h.Key.StartsWith("buildingNo.", StringComparison.Ordinal)).OrderBy(h => h.Value.Y).ToArray();
         int last = int.MinValue / 2;
+        bool anchored = false;
         foreach (var anchor in anchors)
         {
             int y = anchor.Value.Center.Y + Px(116);
@@ -448,23 +470,35 @@ internal sealed partial class ScreenAnalysis
             int first = HomeSchedule.RowStart(row.Select(a => (int.Parse(a.Key[11..]),
                 (int)Math.Round(((a.Value.X - content.Center.X) / scale + 740) / 346))));
             if (first == 0) continue;
-            hits["row." + first] = anchor.Value;
-            if (HomeSchedule.AtListTop(first, (anchor.Value.Center.Y - Area("buildingList").Y) / scale))
-                hits["buildingTop"] = anchor.Value;
+            anchored = true;
+            buildingGrid?.Anchor(first, (int)Math.Round((y - content.Y) / scale));
+            Row(first, y, anchor.Value);
+        }
+        if (!anchored && buildingGrid != null && BuildingRow(frame) is int center && buildingGrid.Resolve(center) is > 0 and var inferred)
+        {
+            var label = PointAt(content.Center.X, content.Y + Px(center - 116));
+            hits["buildingGeometry"] = label;
+            Row(inferred, content.Y + Px(center), label);
+        }
+
+        void Row(int first, int y, PixelRect label)
+        {
+            hits["row." + first] = label;
+            if (HomeSchedule.AtListTop(first, (label.Center.Y - Area("buildingList").Y) / scale))
+                hits["buildingTop"] = label;
             // At rest the final row is centred at 737. A covered label can be inferred from the row above.
             int tail = y < content.Y + Px(580) ? y + Px(308) : y;
             if (Math.Abs(tail - content.Y - Px(737)) <= Px(12) && BuildingBase(frame, 0, 749))
             {
                 hits["buildingBottom." + (first + (tail == y ? 0 : 4))] = PointAt(content.Center.X, tail);
                 if (!BuildingBase(frame, 3, 749) && !BuildingBase(frame, 3, 761))
-                    hits["shortRow"] = anchor.Value;
+                    hits["shortRow"] = label;
             }
-            Cells(first, y);
-            foreach (int direction in new[] { -1, 1 })
+            for (int direction = -1; direction <= 1; direction++)
             {
-                int adjacent = y + direction * Px(308);
+                int adjacent = y + direction * Px(BuildingGrid.Pitch);
                 if (first + direction * 4 > 0 && adjacent >= content.Y + Px(230) && adjacent <= content.Y + Px(852) &&
-                    !anchors.Any(a => Math.Abs(a.Value.Center.Y + Px(116) - adjacent) < Px(30)))
+                    (direction == 0 || !anchored || !anchors.Any(a => Math.Abs(a.Value.Center.Y + Px(116) - adjacent) < Px(30))))
                     Cells(first + direction * 4, adjacent);
             }
         }
@@ -500,6 +534,28 @@ internal sealed partial class ScreenAnalysis
                 if (kind != null) hits[$"{kind}.{first + col}"] = PointAt(x, y);
             }
         }
+    }
+
+    // The grass strip spans about -18..+30 relative to a row centre. Require two columns
+    // and another base one pitch below, so a green icon cannot establish a row by itself.
+    internal static int? BuildingRow(Frame image)
+    {
+        bool Strip(int y) => BuildingBase(image, 0, y) ? BuildingBase(image, 1, y) || BuildingBase(image, 2, y)
+            : BuildingBase(image, 1, y) && BuildingBase(image, 2, y);
+        int start = 0;
+        for (int y = 162; y <= 594; y += 6)
+        {
+            if (Strip(y))
+            {
+                if (start == 0) start = y;
+                continue;
+            }
+            int mid = (start + y - 6) / 2;
+            if (start > 162 && y - start is >= 30 and <= 78 && Strip(mid + BuildingGrid.Pitch))
+                return mid - 6 < 230 ? mid - 6 + BuildingGrid.Pitch : mid - 6;
+            start = 0;
+        }
+        return null;
     }
 
     // A small strip on the left grass edge stays clear of badges and animated products.

@@ -9,6 +9,13 @@ esbuild.buildSync({
   entryPoints: ['hub.jsx'],
   nodePaths: [modules],
   bundle: true,
+  define: {
+    COMMUNITY_LABELS: JSON.stringify(Object.fromEntries(
+      Object.entries(require('../../web/src/zh-CN.json')).filter(([key]) =>
+        /^wf\.(prev|next)Page$/.test(key) ||
+        /^community\.(noAccess|workflow\.add|home\.revisit|planAccess\.task\.(patrol|daily|mail)|(?:scene|nav|task|codex|state|map)\.[a-z]+)$/.test(key)),
+    )),
+  },
   minify: true,
   legalComments: 'inline',
   outfile: 'site/hub.js',

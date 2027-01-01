@@ -7,7 +7,7 @@ export const maxJobs = 256
 type QueueMemory = { jobs: Job[]; issue: string }
 
 function parseJob(value: unknown): Job | undefined {
-  if (!value || typeof value !== 'object') return
+  if (!value || typeof value !== 'object' || 'community' in value) return
   const { plugin, routeId, rounds, resume, category, recipe, quantity, recipes, preferHighQuality, loop, intervalSec, lines, farmMap } =
     value as Record<string, unknown>
   if (plugin === 'farm_shiny' && Array.isArray(lines) && lines.length > 0 && lines.length <= maxJobs &&

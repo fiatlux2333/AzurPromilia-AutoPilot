@@ -495,7 +495,8 @@ public sealed partial class Engine : IAsyncDisposable
                                 LastInBatch = round == leader.Rounds && index == pending[^1],
                                 PrepareDevice = _prepareDevice,
                                 AttemptDetail = $"route={job.RouteId} round={round} retry={retry}" +
-                                    (job.SourcePack is { } pack ? $" pack={pack.Id} version={pack.Version}" : "")
+                                    (job.SourcePack is { } pack ? $" pack={pack.Id} version={pack.Version}" : "") +
+                                    (job.Community is { } c ? $" community={c.Source}/{c.Id} version={c.Version} plan={c.Plan}" : "")
                             };
                             _index = index;
                             _upcoming = flow == null ? slot.Upcoming(selection) : [];

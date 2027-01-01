@@ -4,7 +4,7 @@ import io
 import json
 from pathlib import Path
 import zipfile
-from community_pack import OPS, PAGES, TEMPLATES, WORLD_SIGNALS, api, build, call, describe, digest, parse, read_plugin, validate
+from community_pack import OPS, PAGES, TEMPLATES, WORLD_SIGNALS, api, build, call, describe, digest, parse, read_plugin, sdk, validate
 
 DOC = Path(__file__).resolve().parents[2] / "docs" / "workshop-plugin"
 
@@ -18,6 +18,68 @@ def reject(call, key):
         raise AssertionError(key)
 
 
+def check_plans(meta):
+    _, material, _ = read_plugin(build(DOC / "material-run"), False)
+    _, home, _ = read_plugin(build(DOC / "home-assistant"), False)
+    interface = api("plans")
+    assert interface["capabilities"] == ["workflow.add"] and interface["example"] == material["plans"]
+    assert interface["requiresConfirmation"] and not interface["startsImmediately"]
+    assert set(interface["schema"]["$defs"]["plan"]["required"]) == {"id", "label", "op"}
+    buf = io.BytesIO()
+    sdk(buf)
+    with zipfile.ZipFile(buf) as bundle:
+        assert "community_api.py" in bundle.namelist()
+        guide = bundle.read("AGENTS.md").decode("utf-8")
+        for name in ("dashboard.md", "plans.md"):
+            path = f"workshop-plugin/{name}"
+            assert path in guide and bundle.read(path) == (DOC / name).read_bytes()
+        plans_doc = bundle.read("workshop-plugin/plans.md").decode("utf-8").splitlines()
+        labels = json.loads((DOC.parents[1] / "web/src/zh-CN.json").read_bytes())
+        for recipe in range(7):
+            assert f"| {recipe} | {labels[f'recipe.{recipe}']} |" in plans_doc
+        assert parse(bundle.read("api.json"))["interfaces"]["plans"] == api()["interfaces"]["plans"]
+        for name in interface["templates"]:
+            assert bundle.read(f"workshop-plugin/{name}/plugin.json") == (DOC / name / "plugin.json").read_bytes()
+    assert call(material, "estimate", {})["values"]["runs"] == 12
+    assert not describe(home)
+    reject(lambda: call(home, "hatch", {}), "community.schema")
+    patrol, daily, mail = material["plans"]
+    mill, hatch = home["plans"]
+    caps = ["workflow.add", "task.daily", "task.mail", "task.patrol", "task.home", "home.revisit"]
+    plans = [patrol, daily, mail, mill, hatch]
+    program = dict(schemaVersion=2, capabilities=caps, plans=plans)
+    validate(meta, program)
+    validate(meta, dict(program, plans=plans + [dict(daily, id=f"d{i}") for i in range(3)]))
+    validate(meta, dict(material, view=home["view"], plans=plans, capabilities=caps + ["state.write"]))
+    reject(lambda: validate(meta, dict(program, schemaVersion=1)), "community.schema")
+    for cap in caps:
+        reject(lambda: validate(meta, dict(program, capabilities=[c for c in caps if c != cap])), "community.permission")
+    for invalid in ([], {}, plans * 2, plans + [daily]):
+        reject(lambda: validate(meta, dict(program, plans=invalid)), "community.schema")
+    for original, fields in (
+        (daily, dict(id="Bad", label=" ", op="nav.goto", grant="x", sources=["manual"], rounds=2)),
+        (patrol, dict(routeId="custom", mapId="unknown")),
+        (hatch, dict(revisit=1, recipe=0, quantity=1, module="farm", interval=5)),
+        (mill, dict(seed=True, recipe=False, quantity=0)),
+    ):
+        for field, value in fields.items():
+            updated = [dict(p, **{field: value}) if p is original else p for p in plans]
+            reason = "range" if original is mill and field in ("recipe", "quantity") else "schema"
+            reject(lambda: validate(meta, dict(program, plans=updated)), "community." + reason)
+    for field in ("module", "recipe", "quantity", "revisit"):
+        missing = {k: v for k, v in mill.items() if k != field}
+        reject(lambda: validate(meta, dict(program, plans=[missing])), "community.schema")
+    for recipe, quantity in ((0, 1), (6, 99), (7, 1), (0, 100)):
+        single = dict(program, capabilities=["workflow.add", "task.home"],
+                      plans=[dict(mill, recipe=recipe, quantity=quantity)])
+        if recipe > 6 or quantity > 99:
+            reject(lambda: validate(meta, single), "community.range")
+        else:
+            validate(meta, single)
+            reject(lambda: validate(meta, dict(single, capabilities=single["capabilities"] + ["home.revisit"])),
+                   "community.permission")
+
+
 def main():
     for name in TEMPLATES:
         raw = build(DOC / name)
@@ -26,6 +88,7 @@ def main():
         reject(lambda: read_plugin(raw), "community.localOnly")
         assert meta["files"]["plugin.json"] == digest((DOC / name / "plugin.json").read_bytes())
     meta, p, _ = read_plugin(build(DOC / "world-ready"), False)
+    check_plans(meta)
     cases = json.loads((DOC / "cases.json").read_text("utf8"))
     _, plan, _ = read_plugin(build(DOC / "material-plan"), False)
     more = json.loads((DOC / "action-cases.json").read_text("utf8"))
@@ -60,6 +123,9 @@ def main():
     for key in WORLD_SIGNALS:
         example = copy.deepcopy(signals)
         example["actions"]["battle"]["nodes"]["check"]["where"] = {key: True}
+        if key == "enemyBar":
+            reject(lambda: validate(meta, example), "community.schema")
+            example["schemaVersion"] = 2
         validate(meta, example)
     for name in api()["interfaces"]:
         spec = api(name)
@@ -117,7 +183,7 @@ def main():
     validate(meta, multi)
     action["sources"] = ["workflow"]
     reject(lambda: validate(meta, multi), "community.schema")
-    print(f"{len(TEMPLATES)} samples, {sum(len(group) for _, group in groups)} shared rejections, API catalog, calls, ZIP and manual scope passed")
+    print(f"{len(TEMPLATES)} samples, {sum(len(group) for _, group in groups)} shared rejections, API catalog, SDK, plans, calls, ZIP and manual scope passed")
 
 
 if __name__ == "__main__":

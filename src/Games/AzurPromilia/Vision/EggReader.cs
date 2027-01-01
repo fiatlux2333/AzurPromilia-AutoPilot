@@ -107,10 +107,14 @@ public sealed class EggReader : IDisposable
         return (await ReadLine(frame, center, false, token).ConfigureAwait(false), center);
     }
 
-    public async ValueTask<EggReceipt> Reward(Frame frame, CancellationToken token)
+    public async ValueTask<EggReceipt> Reward(Frame frame, CancellationToken token, EggReceipt? before = null)
     {
         var (card, center) = await ReadCard(frame, token).ConfigureAwait(false);
         var side = Area(frame.Content, 25, 490, 355, 280, true);
+        // Capture both regions for the baseline. A new central card takes priority
+        // over side loot, and an occupied baseline cannot yield a new side receipt.
+        if (before != null && !before.NeedsLootRead(card))
+            return new(card, "", center, side);
         return new(card, await ReadLine(frame, side, true, token).ConfigureAwait(false), center, side);
     }
 

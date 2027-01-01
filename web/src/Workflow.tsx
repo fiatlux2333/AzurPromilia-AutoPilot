@@ -57,6 +57,7 @@ export default function Workflow() {
   const [past, showHistory] = useState(false)
   const [info, showInfo] = useState(false)
   const all = flatten(plan.rows)
+  const bound = all.some(r => r.community)
   const target = picker && all.some(r => r.id === picker || picker === 'else:'+r.id) ? picker : ''
   const showing = picker !== undefined && !locked
   const selectable = all.filter(r => r.kind !== 'shutdown')
@@ -229,16 +230,16 @@ export default function Workflow() {
       <button disabled={locked} title={t('wf.new')} onClick={() => { rename(t('wf.mine') + (plans.length + 1)); setEdit('new') }}><Plus /></button>
       <span className="fill" />
       <button className="wf-info" aria-pressed={info} title={t('wf.info')} onClick={() => showInfo(!info)}><PanelRight /></button>
-      <button disabled={locked || !enabled.length} title={t('queue.exportTitle')} onClick={exportJobs}><FileArchive /></button>
+      <button disabled={locked || bound || !enabled.length} title={t(bound ? 'community.flowLocked' : 'queue.exportTitle')} onClick={exportJobs}><FileArchive /></button>
       <input hidden type="file" ref={input} accept=".json,application/json" onChange={e => {
         const file = e.target.files?.[0]
         e.target.value = ''
         if (file && !locked) void run(() => importPlan(file))
       }} />
       <button disabled={locked} title={t('wf.import')} onClick={() => input.current?.click()}><FileUp /></button>
-      <button disabled={locked} title={t('wf.export')} onClick={() => run(exportPlan)}><FileDown /></button>
+      <button disabled={locked || bound} title={t(bound ? 'community.flowLocked' : 'wf.export')} onClick={() => run(exportPlan)}><FileDown /></button>
       <button disabled={locked} title={t('wf.rename')} onClick={() => { rename(plan.name); setEdit('rename') }}><Pencil /></button>
-      <button disabled={locked} title={t('wf.copy')} onClick={() => addPlan({ id: crypto.randomUUID(), name: plan.name + t('wf.suffix'), rows: copyRows(plan.rows) })}><Copy /></button>
+      <button disabled={locked || bound} title={t(bound ? 'community.flowLocked' : 'wf.copy')} onClick={() => addPlan({ id: crypto.randomUUID(), name: plan.name + t('wf.suffix'), rows: copyRows(plan.rows) })}><Copy /></button>
       <button disabled={locked} title={t('wf.remove')} onClick={() => setEdit('remove')}><Trash2 /></button>
     </header>
     {(issue || historyError) && <p role="alert">{t(issue === 'queue.readError' ? 'wf.readError' : issue || 'queue.writeError')}</p>}

@@ -10,6 +10,11 @@ const daily = { ...mail, category: 'daily' }
 const first = { id: 'first', mapId: 'map-a', previewOnly: false }
 const second = { id: 'second', mapId: 'map-b', previewOnly: false }
 
+test('legacy queues never downgrade a bound job to an ordinary job', () => {
+  const rows = [a, { ...mail, community: { grant: 'a'.repeat(32) } }, { ...b, community: null }, daily]
+  assert.deepEqual(parseQueue(JSON.stringify(rows)), { jobs: [a, daily], issue: 'queue.damaged' })
+})
+
 test('home jobs keep maximum batches and remain available without maps', () => {
   const mill = { ...daily, plugin: 'mill', recipe: 6, quantity: 0, rounds: 3 }
   const hatch = { ...daily, plugin: 'hatch' }

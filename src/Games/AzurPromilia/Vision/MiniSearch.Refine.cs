@@ -7,10 +7,8 @@ internal sealed partial class MiniSearch
 {
     // The ordinary matcher has already rejected competing peaks. Only fit a translation in
     // a small neighbourhood of that peak, with the same HUD exclusions as the initial fix.
-    public WorldPoint Refine(Frame frame, PixelRect region, WorldPoint seed, CancellationToken token)
+    private WorldPoint Refine(Mat patch, WorldPoint seed, CancellationToken token)
     {
-        using var patch = TerrainPatch(frame, region, ignore, true, out _);
-        if (patch == null) return seed;
         const int margin = 8;
         double sx = seed.X / metersX - Half, sy = seed.Y / metersY - Half;
         int x = (int)Math.Round(sx) - margin, y = (int)Math.Round(sy) - margin;

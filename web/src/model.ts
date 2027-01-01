@@ -148,6 +148,7 @@ export type Settings = {
   gameExe: string
   launcherExe: string
   sessionClean: boolean
+  normalizeSessionPriority: boolean
   sessionPads?: boolean
   dailyChestsCaptureViews?: boolean
   catalogUrl: string
@@ -185,6 +186,7 @@ export type HomeOptions = {
   craft: ProductionOrder[]; cook: ProductionOrder[]; smelt: ProductionOrder[]; textile: ProductionOrder[]
 }
 export type Job = {
+  community?: { source: 'local' | 'hub'; id: string; version: string; digest: string; plan: string; grant: string }
   home?: HomeOptions
   sourcePack?: Version
   farmSettings?: FarmOverrides
@@ -734,7 +736,7 @@ export interface Commands {
   mark: [{ position: Point; detail: string; mapId: string }, Discovery]
   reviewDiscovery: [{ id: number; mapId: string; state: ReviewState }, boolean]
   deleteMark: [{ id: number }, boolean]
-  community: [CommunityRequest, CommunityList | CommunityPanel]
+  community: [CommunityRequest, CommunityList | CommunityPanel | Job]
   importCommunity: [void, CommunityList | null]
   communityRun: [CommunityKey & { entry: string; args: Args }, Outcome]
   communityCancel: [void, boolean]

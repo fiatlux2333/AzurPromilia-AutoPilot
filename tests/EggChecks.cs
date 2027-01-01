@@ -138,6 +138,12 @@ internal static partial class Program
         var before = new EggReceipt("", "", new(5, 5, 16, 16), new(0, 5, 4, 2));
         var loot = before with { Loot = "Found Blue Egg" };
         var both = loot with { Card = "Blue Egg" };
+        foreach (var baseline in new[] { before, loot, both, both with { Loot = "" } })
+        foreach (var current in new[] { before, loot, both, both with { Loot = "" } })
+        {
+            var read = baseline.NeedsLootRead(current.Card) ? current : current with { Loot = "" };
+            Check(read.ChangedFrom(baseline) == current.ChangedFrom(baseline), "egg.skipOnlyRedundantLootRead");
+        }
         Check(loot.ChangedFrom(before) == before.Side && both.ChangedFrom(before) == before.Center &&
             both.ChangedFrom(loot) == before.Center && both.ChangedFrom(both) == null, "egg.newRewardOnly");
         // Pure corridor geometry. The centreline, steering margin and both end caps must clear.
@@ -358,6 +364,24 @@ internal static partial class Program
         Check(fine.AlignedLanding(.55, 173, 166, 165, true) && fine.AlignedLanding(.66, 59, 48, 45, true) &&
             fine.AlignedLanding(.70, 359, 16, 22, true) && fine.AlignedLanding(.65, 44, 64, 61, true) &&
             fine.AlignedLanding(.90, 291, 283, 267, false), "egg.keepMeasuredGoodLandings");
+        // Measured low-hover fixes before 150214 and 150230 crept inside 0.40 m.
+        Check(fine.ForwardLanding(From(.60, 154), From(.60, 154), nest, 127, false) &&
+            fine.ForwardLanding(From(.63, 216), From(.63, 216), nest, 197, false) &&
+            !fine.ForwardLanding(From(.60, 154), From(.60, 154), nest, 127, true) &&
+            !fine.ForwardLanding(From(.63, 216), From(.39, 227), nest, 197, false) &&
+            !fine.ForwardLanding(From(.63, 216), From(.63, 216), nest, 17, false),
+            "egg.stopOnSafeMeasuredApproach");
+        Check(!FineApproach.ReadyForLandingTap(-137, 0, true) &&
+            !FineApproach.ReadyForLandingTap(134, 0, true) &&
+            !FineApproach.ReadyForLandingTap(49, 1, true) &&
+            FineApproach.ReadyForLandingTap(-12, 2, true) &&
+            FineApproach.ReadyForLandingTap(135, 4, true) &&
+            FineApproach.ReadyForLandingTap(135, 0, false), "egg.turnBeforeRearTap");
+        var approach = From(1.28, 107);
+        var shortened = fine.DescentAim(approach, nest);
+        Close(atlas.DistanceMeters(shortened, nest), .52, "egg.reserveDismountShiftBeforeDescent");
+        Close(atlas.DistanceMeters(approach, shortened), .76, "egg.noLateralDescentCorrection");
+        Check(fine.DescentAim(From(.41, 107), nest) == nest, "egg.noReverseBeforeDescent");
         var near = From(.44, 123);
         Check(fine.CloseLanding(near, near, nest, 144) &&
             !fine.CloseLanding(near, From(.38, 123), nest, 144) &&

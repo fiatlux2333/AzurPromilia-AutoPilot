@@ -87,6 +87,14 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
             ? Geometry.Offset(nest, axis + 180, Gap * atlas.UnitsPerMeter) : nest;
     }
 
+    // Shorten the final high-altitude pulse along the measured approach, even after
+    // a bend. Aiming at the centre here can spend the entire dismount allowance.
+    internal WorldPoint DescentAim(WorldPoint here, WorldPoint nest)
+    {
+        double distance = atlas.DistanceMeters(here, nest);
+        return distance > DismountShift ? Geometry.Lerp(nest, here, DismountShift / distance) : nest;
+    }
+
     // A repeated XY hands off to Center before descent. A horizontal finish hands
     // straight to Hover. Never anticipate a bend, a lift or a stationary target.
     internal static bool BrakeForAlignment(AtlasInfo map, Waypoint[] points, int index, WorldPoint here,
@@ -176,6 +184,11 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         if (distance < .18 || heading is null) return distance <= .35;
         return distance <= 1.25 && Math.Abs(Geometry.Turn(heading.Value, bearing)) <= (distance <= .35 ? 60 : 35);
     }
+
+    // A rear target needs a camera turn first. Finish that turn before tapping
+    // forward, but keep the original key fallback when the turn budget runs out.
+    internal static bool ReadyForLandingTap(double? yaw, int turns, bool timeToTurn) =>
+        !timeToTurn || turns >= 4 || yaw is double angle && Math.Abs(angle) <= (turns == 0 ? 90 : 30);
 
     // The arrow says whether to turn. Movement keys are relative to the camera.
     internal static string[]? LandingKeys(double distance, double bearing, double latestBearing,
@@ -286,6 +299,19 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
             Math.Abs(Geometry.Turn(Geometry.Bearing(here, nest), Geometry.Bearing(latest.At, nest))) > 12)
             return null;
         return StableArrow(_window.ElementAt(1).Heading, latest.Heading, null, null);
+    }
+
+    // After steering off the planned line, judge the projected touchdown against
+    // the nest itself. Require a stable arrow, and keep both fixes on the near side.
+    internal bool ForwardLanding(WorldPoint here, WorldPoint latest, WorldPoint nest, double heading, bool narrow)
+    {
+        bool Safe(WorldPoint at)
+        {
+            double distance = atlas.DistanceMeters(at, nest);
+            var landing = Landing(distance, Geometry.Bearing(at, nest), heading);
+            return distance <= .75 && landing.Ahead >= 0 && landing.Error <= (narrow ? .24 : .32);
+        }
+        return airborne && Safe(here) && Safe(latest);
     }
 
     // Already inside the preferred gap. Another W would carry the rider even farther past the nest.

@@ -38,6 +38,8 @@ public readonly record struct EggPrompt(int Rows, int Offset)
 
 public sealed record EggReceipt(string Card, string Loot, PixelRect Center, PixelRect Side)
 {
+    internal bool NeedsLootRead(string card) => Loot.Length == 0 && (Card.Length != 0 || card.Length == 0);
+
     public PixelRect? ChangedFrom(EggReceipt before) =>
         Card.Length != 0 && before.Card.Length == 0 ? Center :
         Loot.Length != 0 && before.Loot.Length == 0 ? Side : null;

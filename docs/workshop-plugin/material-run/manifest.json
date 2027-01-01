@@ -1,0 +1,15 @@
+{
+  "id": "example.material-run",
+  "version": "1.0.0",
+  "title": "材料估算与巡航",
+  "author": "APAP Example",
+  "description": "按手填库存和每轮收益估算轮数。巡航、日常奖励和邮件附件分别确认加入方案，估算结果不会自动设置循环。",
+  "type": "plugin",
+  "game": "azur-promilia",
+  "minHost": "0.0.0",
+  "mapId": "",
+  "locale": "zh-CN",
+  "files": {
+    "plugin.json": "cf89941932c0799d08c251ba115d4bbda5195d7de74970d20ae661fdb14c3704"
+  }
+}

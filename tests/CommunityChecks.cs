@@ -9,8 +9,159 @@ namespace Apap.Algorithms;
 
 internal static partial class Program
 {
+    private static void InvalidCommunity(Action run, string field, string reason = "community.schema")
+    {
+        try { run(); }
+        catch (DataError e) when (e.Key == reason) { return; }
+        throw new InvalidOperationException("community accepted " + field);
+    }
+
+    private static void PlanChecks()
+    {
+        const string body = """
+            {"schemaVersion":2,"capabilities":["workflow.add","task.patrol","task.daily","task.mail","task.home","home.revisit"],
+             "plans":[{"id":"route","label":"Route","op":"task.patrol","mapId":"felis","routeId":"builtin-23c77363242e"},
+              {"id":"daily","label":"Daily","op":"task.daily"},{"id":"mail","label":"Mail","op":"task.mail"},
+              {"id":"mill","label":"Mill","op":"task.home","module":"mill","revisit":true,"recipe":6,"quantity":99},
+              {"id":"hatch","label":"Hatch","op":"task.home","module":"hatch","revisit":false}]}
+            """;
+        static CommunityProgram Parse(string raw) => CommunityProgram.Parse(JsonElement.Parse(raw));
+        var only = Parse(body);
+        Check(only.Plans is { Length: 5 } && only.Plans[3].GetProperty("id").GetString() == "mill" &&
+            only.Actions.Count == 0 && only.View == null, "plans preserve order without manual action");
+        foreach (var cap in only.Capabilities)
+        {
+            var copy = JsonNode.Parse(body)!;
+            copy["capabilities"]!.AsArray().RemoveAt(Array.IndexOf(only.Capabilities, cap));
+            InvalidCommunity(() => Parse(copy.ToJsonString()), cap, "community.permission");
+        }
+
+        var noVisit = body.Replace("true", "false");
+        InvalidCommunity(() => Parse(noVisit), "unneeded revisit", "community.permission");
+        Parse(noVisit.Replace(",\"home.revisit\"", "").Replace("\"recipe\":6", "\"recipe\":0")
+            .Replace("\"quantity\":99", "\"quantity\":1").Replace("felis", "sprout-valley"));
+        foreach (var (from, to) in new (string, string)[] {
+            ("\"schemaVersion\":2", "\"schemaVersion\":1"), ("\"daily\"", "\"mail\""), ("\"daily\"", "\"Daily\""),
+            ("\"Daily\"", "\" \""), ("\"task.daily\"}", "\"task.daily\",\"rounds\":1}"),
+            ("\"task.mail\"}", "\"nav.goto\"}"), ("builtin-", "local-"), ("23c77363242e", "23C77363242e"),
+            ("felis", "other"), ("\"hatch\",\"revisit\"", "\"seed\",\"revisit\""),
+            ("false", "false,\"recipe\":0"), ("true", "true,\"interval\":1"), ("true", "1"),
+            ("\"recipe\":6,", ""), ("\"recipe\":6", "\"recipe\":7"), ("\"recipe\":6", "\"recipe\":1.5"),
+            ("\"quantity\":99", "\"quantity\":0"), ("\"quantity\":99", "\"quantity\":100") })
+            InvalidCommunity(() => Parse(body.Replace(from, to)), from);
+
+        string Batch(int count) => JsonSerializer.Serialize(new { schemaVersion = 2,
+            capabilities = new[] { "workflow.add", "task.mail" },
+            plans = Enumerable.Range(0, count).Select(i => new { id = $"p{i}", label = "Mail", op = "task.mail" }) });
+        Parse(Batch(8));
+        InvalidCommunity(() => Parse(Batch(0)), "empty plans");
+        InvalidCommunity(() => Parse(Batch(9)), "too many plans");
+        const string mixed = """
+            {"schemaVersion":2,"capabilities":["workflow.add","task.mail","state.write","codex.read"],
+             "plans":[{"id":"mail","label":"Mail","op":"task.mail"}],
+             "view":{"source":"codex","filters":["owned"],"sort":"id"},
+             "actions":{"open":{"label":"Mail","sources":["manual"],"entry":"go",
+             "nodes":{"go":{"op":"task.mail"}},"parameters":{},"outputs":{}}}}
+            """;
+        var program = Parse(mixed);
+        Check(program.Plans?.Length == 1 && program.Actions.Count == 1 && program.View.HasValue, "combined plans");
+        InvalidCommunity(() => Parse(mixed.Replace("manual", "workflow")), "workflow action source");
+        var job = new Job("rewards", Category: "mail") { Community = new("local", "demo", "1", "digest", "mail", "grant") };
+        InvalidCommunity(() => PlaylistRoutes.Open(job, "pack"), "playlist open", "community.permission");
+        InvalidCommunity(() => PlaylistRoutes.Bind(job, id => id), "playlist bind", "community.permission");
+        var step = new FlowStep("mail", 1, 1, 0, false, 0, false);
+        void Validate(FlowStep entry) => new Workflow("a", "a", "", [new(1, 0, [entry])], 0)
+            .ValidateRules([job], [new("rewards", "mail", "1", [])]);
+        Validate(step);
+        InvalidCommunity(() => Validate(step with { Repeats = 2 }), "repeat", "community.permission");
+        var stale = JsonElement.Parse("[\"gone\"]");
+        Check(CommunityDashboard.Ids(stale, null).Contains("gone"), "load stale codex selection");
+        InvalidCommunity(() => CommunityDashboard.Ids(stale, new HashSet<string>()), "save stale codex selection");
+    }
+
+
+    private static void DashboardChecks()
+    {
+        const string body = """
+            {"schemaVersion":2,"capabilities":["state.write","codex.read","map.layer","task.mail"],
+             "presets":true,"actions":{"mail":{"label":"Mail","sources":["manual"],"entry":"go",
+             "nodes":{"go":{"op":"task.mail"}},"parameters":{},"outputs":{}}},
+             "view":{"source":"dashboard","tabs":[{"label":"A","blocks":[
+              {"key":"t","label":"T","kind":"toggle","initial":false},
+              {"key":"n","label":"N","kind":"number","min":1,"max":1000000,"initial":1},
+              {"key":"s","label":"S","kind":"select","choices":["a","b"],"initial":0},
+              {"key":"x","label":"X","kind":"text","initial":""},
+              {"key":"c","label":"C","kind":"checklist","choices":["a","b"]},
+              {"key":"q","label":"Q","kind":"queue","choices":["a","b"]}]},
+              {"label":"B","blocks":[
+              {"key":"r","label":"R","kind":"table","columns":["a","b"],"rows":[["a","a"]]},
+              {"key":"h","label":"H","kind":"note","text":"Note"},
+              {"key":"d","label":"D","kind":"codex"},
+              {"key":"m","label":"M","kind":"map"}]}],
+             "layers":[{"id":"a","label":"A","mapId":"felis","mapVersion":"1","color":"#ffFF00",
+              "kind":"pins","points":[[0,0]]},
+              {"id":"b","label":"B","mapId":"sprout-valley","mapVersion":"2","color":"#012345",
+              "kind":"line","points":[[0,32768],[1.5,2]]}]}}
+            """;
+        const string saved = """{"t":true,"n":2,"s":1,"x":"","c":[1],"q":[1,0],"d":["101"],"m":["b"]}""";
+        static JsonElement Json(string raw) => JsonSerializer.Deserialize<JsonElement>(raw);
+        static CommunityProgram Parse(string raw) => CommunityProgram.Parse(Json(raw));
+        const string simple = """
+            {"schemaVersion":2,"capabilities":["state.write"],"view":{"source":"dashboard","layers":[],
+             "tabs":[{"label":"A","blocks":[{"key":"a","kind":"note","label":"A","text":"OK"}]}]}}
+            """;
+        var plain = Parse(simple).View!.Value;
+        CommunityDashboard.ValidateState(plain, Json("{}"), null);
+        Check(CommunityDashboard.Selected(plain, Json("{}")).Length == 0, "dashboard without layers");
+        InvalidCommunity(() => Parse(simple.Replace("note","map").Replace(",\"text\":\"OK\"", "")), "map without layers");
+        string Caps(int n) => simple.Replace("[\"state.write\"]", JsonSerializer.Serialize(
+            Enumerable.Range(0, n).Select(i => $"cap{i}")));
+        InvalidCommunity(() => Parse(Caps(16)), "reserved capacity", "community.permission");
+        InvalidCommunity(() => Parse(Caps(17)), "capability limit");
+
+        var program = Parse(body);
+        var view = program.View!.Value;
+        Check(program.SchemaVersion == 2 && program.Presets, "dashboard version and presets");
+        foreach (var cap in program.Capabilities)
+        {
+            var copy = JsonNode.Parse(body)!;
+            copy["capabilities"]!.AsArray().RemoveAt(Array.IndexOf(program.Capabilities, cap));
+            InvalidCommunity(() => Parse(copy.ToJsonString()), cap, "community.permission");
+        }
+        InvalidCommunity(() => Parse(body.Replace("[\"state.write\"", "[\"scene.read\",\"state.write\"")), "extra", "community.permission");
+        foreach (var (from, to) in new (string, string)[] {
+            ("\"schemaVersion\":2", "\"schemaVersion\":1"), ("\"key\":\"m\"", "\"key\":\"n\""),
+            ("\"key\":\"m\"", "\"key\":\"M\""), ("\"kind\":\"map\"", "\"kind\":\"codex\""),
+            ("\"initial\":false", "\"initial\":1"), ("\"min\":1", "\"min\":2"), ("\"initial\":0", "\"initial\":2"),
+            ("\"initial\":\"\"", "\"initial\":\"\\u202e\""), ("[\"a\",\"b\"]", "[\"a\",\"a\"]"),
+            ("[[\"a\",\"a\"]]", "[[\"a\"]]"), ("\"id\":\"b\"", "\"id\":\"a\""),
+            ("\"line\"", "\"area\""), ("32768", "32769"), ("32768", "1e500"),
+            ("#012345", "#123"), ("\"felis\"", "\"other\""), ("\"source\":", "\"extra\":0,\"source\":") })
+            InvalidCommunity(() => Parse(body.Replace(from, to)), from);
+
+        string Points(int count) => body.Replace("[[0,0]]", "[" + string.Join(",", Enumerable.Repeat("[0,0]", count)) + "]");
+        Parse(Points(4094));
+        InvalidCommunity(() => Parse(Points(4095)), "total points");
+        var state = Json(saved);
+        CommunityDashboard.ValidateState(view, state, null);
+        CommunityDashboard.ValidateState(view, state, new HashSet<string> { "101" });
+        InvalidCommunity(() => CommunityDashboard.ValidateState(view, state, new HashSet<string>()), "empty catalog");
+        foreach (var (from, to) in new (string, string)[] {
+            ("true", "0"), ("\"n\":2", "\"n\":0"), ("\"s\":1", "\"s\":2"), ("\"\"", "\"\\n\""),
+            ("[1]", "[1,1]"), ("[1,0]", "[1]"), ("[1,0]", "[1,1]"), ("[1,0]", "[1,2]"),
+            ("[\"101\"]", "[101]"), ("[\"101\"]", "[\"101\",\"101\"]"), ("[\"b\"]", "[\"z\"]"),
+            ("[\"b\"]", "[\"b\",\"b\"]"), ("\"t\":true,", ""), ("{", "{\"h\":0,") })
+            InvalidCommunity(() => CommunityDashboard.ValidateState(view, Json(saved.Replace(from, to)), null), from);
+        var layer = CommunityDashboard.Selected(view, state).Single();
+        Check(layer.Id == "b" && layer.MapVersion == "2" && layer.Points[1][0] == 1.5, "saved layer");
+        Check(CommunityDashboard.Selected(view, Json(saved.Replace("[\"b\"]", "[]"))).Length == 0, "no layers selected");
+    }
+
+
     private static void CommunityChecks()
     {
+        PlanChecks();
+        DashboardChecks();
         string Sample(string name)
         {
             using var stream = typeof(Program).Assembly.GetManifestResourceStream("community." + name)!;

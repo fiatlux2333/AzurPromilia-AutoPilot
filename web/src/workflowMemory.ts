@@ -1,16 +1,30 @@
 import type { Snapshot } from './model'
 import { readQueue } from './queueMemory'
 import { t } from './text'
-import { fromJob, migrateHome, parseLibrary, serializeLibrary, type Library, type RecordLine } from './workflowPlan'
+import { fromJob, migrateHome, needsGrantStorage, restoreLibrary, serializeLibrary, type Library, type RecordLine } from './workflowPlan'
 
-const key = 'workflow.v1'
-const historyKey = key + '.history'
-function loadPlans(): Library | undefined {
-  const raw = localStorage.getItem(key)
-  if (raw) return parseLibrary(raw)
+const key = 'workflow.v2'
+const legacyKey = 'workflow.v1'
+const historyKey = legacyKey + '.history'
+function migratePlans(raw: string) {
+  // Never let an older client run a stale plan by name or reimport the old queue.
+  const plan = { id: crypto.randomUUID(), name: t('wf.mine'), rows: [] }
+  const empty = serializeLibrary({ plans: [plan], selected: plan.id })
+  localStorage.setItem(key, raw)
+  try { localStorage.setItem(legacyKey, empty) }
+  catch (error) { localStorage.removeItem(key); throw error }
+}
+function loadPlans() {
+  const current = localStorage.getItem(key)
+  const { data, migrate } = restoreLibrary(current, current === null ? localStorage.getItem(legacyKey) : null)
+  if (migrate !== undefined) migratePlans(migrate)
+  return data
 }
 export function savePlans(data: Library) {
-  localStorage.setItem(key, serializeLibrary(data))
+  const raw = serializeLibrary(data)
+  if (localStorage.getItem(key) !== null) localStorage.setItem(key, raw)
+  else if (needsGrantStorage(data)) migratePlans(raw)
+  else localStorage.setItem(legacyKey, raw)
 }
 export function initialPlans() {
   const plan = { id: crypto.randomUUID(), name: t('wf.mine'), rows: [] }

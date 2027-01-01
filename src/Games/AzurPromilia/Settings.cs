@@ -17,7 +17,8 @@ public sealed record Settings(
     bool SessionClean = true, CloudSettings? Cloud = null, bool SessionPads = false,
     bool PatrolDenoise = false, bool ChildPatrolDenoise = true,
     bool DailyChestsCaptureViews = true, bool MaskUid = false,
-    bool AutoStartGame = false, bool RestartFrozenGame = false)
+    bool AutoStartGame = false, bool RestartFrozenGame = false,
+    bool NormalizeSessionPriority = true)
 {
     public bool UsePatrolDenoise(bool child) => child ? ChildPatrolDenoise : PatrolDenoise;
 

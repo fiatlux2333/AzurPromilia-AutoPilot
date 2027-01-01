@@ -332,7 +332,10 @@ export function useWorkspaceState() {
     }
     const size = (data: Library) => data.plans.find(plan => plan.id === data.selected)?.rows.length ?? 0
     const issue = storePlans(next)
-    if (issue) { report(new Error('wf.memoryOnly')); return false }
+    if (issue) {
+      report(new Error(selectedPlan && flatten(selectedPlan.rows).some(row => row.community) ? 'community.memoryOnly' : 'wf.memoryOnly'))
+      return false
+    }
     notify(t(jobs.some(j => j.loop) ? 'wf.singleOnly' : 'wf.appended', { n: size(next) - size(current) }))
     return true
   }
