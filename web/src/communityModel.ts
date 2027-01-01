@@ -28,14 +28,20 @@ export function communityCards(list: CommunityList) {
     rows.sort((a, b) => Number(a.blocked) - Number(b.blocked) || compareVersion(b.item.version, a.item.version))
     const current = rows.find(row => row.enabled && !row.blocked) ?? rows.at(0)
     const history = rows.filter(row => row !== current)
-    const installed = offer && rows.some(r => r.source === 'hub' && r.item.digest === offer.digest)
+    const installed = offer && rows.find(r => r.item.digest === offer.digest && !r.blocked)
     const download = offer && !installed && (!current || current.blocked ||
       compareVersion(offer.version, current.item.version) > 0 ||
       (current.source === 'local' && offer.version === current.item.version && offer.digest !== current.item.digest))
       ? offer : undefined
     const newer = current && history.find(r => !r.blocked && compareVersion(r.item.version, current.item.version) > 0)
-    return { id, current, history, download, newer }
+    const alternative = current && installed && current.item.digest !== installed.item.digest &&
+      current.item.version === installed.item.version && installed.source === 'hub' ? installed : undefined
+    return { id, current, history, download, newer: newer ?? alternative, offer }
   })
+}
+
+export function updateCount(list: CommunityList) {
+  return communityCards(list).filter(card => card.current && (card.download || card.newer)).length
 }
 export type CommunityState = string[] | number[][] | DashboardState
 type Param = { label: string; type: 'integer' | 'boolean'; min?: number; max?: number; default: number | boolean }

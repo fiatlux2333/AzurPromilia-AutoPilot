@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { usePluginPage } from './CommunityCatalog'
 
 const labelsByKey = COMMUNITY_LABELS
 function permissions(caps) {
@@ -100,55 +101,58 @@ export function CommunityUpload({ api, host, nativePicker, run, busy, close, sub
   </>
 }
 
-export default function CommunityReview({ api, admin, run, busy, close }) {
-  const [queue, set] = useState({ items: [], page: 1 })
+export default function CommunityReview({ api, admin, run, busy, revision, toast, q, clear }) {
+  const [state, filter] = useState('')
+  const [page, select] = useState(1)
   const [detail, show] = useState(null)
   const [reason, explain] = useState('')
-  const [error, fail] = useState('')
-  async function refresh(page = 1) {
-    fail('')
-    try {
-      set({ ...await api('/plugins/submissions?page=' + page), page })
+  const params = new URLSearchParams({ page, mine: !admin, state })
+  if (q.trim()) params.set('q', q.trim())
+  const { data: queue, placeholder, refresh } = usePluginPage(api, '/plugins/submissions?' + params, revision)
+  useEffect(() => { select(1); show(null); explain('') }, [q, state])
+  function review(item, next) {
+    run(async () => {
+      await api('/plugins/review/' + item.digest, 'POST', { state: next, reason })
       show(null)
       explain('')
-    } catch (e) { fail(e.message) }
-  }
-  useEffect(() => { refresh() }, [])
-  function review(item, state) {
-    run(async () => {
-      await api('/plugins/review/' + item.digest, 'POST', { state, reason })
-      await refresh(queue.page)
+      toast(labelsByKey['hub.pluginReviewed'] + ' · ' + status[next])
+      if (page > 1 && state && queue.items.length === 1) select(page - 1)
+      else refresh()
     })
   }
-  return <>
-    <div className="bar">
-      <button className="button compact" onClick={close}>返回资源</button>
-      <strong>社区插件 · {admin ? '版本审核' : '我的投稿'}</strong>
-      <div className="grow"/>
-      <button className="button compact" onClick={() => run(() => refresh())} disabled={busy}>刷新</button>
-    </div>
-    <div className="panel adminbox community-review">
+  return <div className="panel adminbox community-review">
+      <div className="line review-filters">
+        <strong>{labelsByKey[admin ? 'hub.pluginReview' : 'hub.mySubmissions']}</strong>
+        <select aria-label={labelsByKey['hub.pluginFilter']} value={state} disabled={busy}
+          onChange={e => filter(e.target.value)}>
+          <option value="">{labelsByKey['hub.pluginAllStates']}</option>
+          {Object.entries(status).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </div>
       <p>{admin ? '待审核的版本排在前面。先核对投稿账号、权限和版本内容，再决定是否上架。' :
         '提交插件 ZIP 后等待管理员审核。每个版本单独审核，新版本通过前，已上架版本仍可下载。'}</p>
-      {(queue.page > 1 || queue.hasMore) && <div className="h-stack">
-        <button className="button compact" disabled={busy || queue.page === 1}
-          onClick={() => run(() => refresh(queue.page - 1))}>{labelsByKey['wf.prevPage']}</button>
-        <span>{queue.page}</span>
+      {placeholder || <>
+      {(page > 1 || queue.hasMore) && <div className="h-stack">
+        <button className="button compact" disabled={busy || page === 1}
+          onClick={() => select(page - 1)}>{labelsByKey['wf.prevPage']}</button>
+        <span>{page}</span>
         <button className="button compact" disabled={busy || !queue.hasMore}
-          onClick={() => run(() => refresh(queue.page + 1))}>{labelsByKey['wf.nextPage']}</button>
+          onClick={() => select(page + 1)}>{labelsByKey['wf.nextPage']}</button>
       </div>}
-      {error || (!queue.items.length && <p>暂无投稿。通过审核的版本可在新版 NEXT 的创意工坊中安装和更新。</p>)}
+      {!queue.items.length && <p>{labelsByKey[state || q ? 'hub.pluginNoMatch' : 'hub.pluginNoSubmissions']}
+        {(state || q) && <button className="link" onClick={() => { clear(); filter('') }}>{labelsByKey['hub.pluginClear']}</button>}</p>}
       {queue.items.map(item => <section key={item.digest}>
-        <div className="caption"><strong>{item.title} · {item.version}</strong> · schema v{item.schemaVersion ?? 1} · {status[item.state]}</div>
+        <div className="caption"><strong>{item.title} · {item.version}</strong><span>{status[item.state]}</span></div>
         <p>{item.id} · 投稿账号 {item.ownerName} #{item.owner} · 包内署名 {item.author} · 最低版本 {item.minHost} · {permissions(item.capabilities)}</p>
         <p>{item.description}</p>
-        <small>{item.digest}</small>
+        <small>{labelsByKey['hub.pluginSubmitted']} {new Date(item.submitted * 1000).toLocaleString('zh-CN')} · schema v{item.schemaVersion ?? 1} · {item.digest}</small>
         {item.reason && <p>审核意见 · {item.reason}</p>}
         {admin && <button className="button compact" disabled={busy} onClick={() => run(async () => {
+          if (detail?.digest === item.digest) { show(null); return }
           const data = await api('/plugins/inspect/' + item.digest)
           show({ ...data, digest: item.digest })
           explain('')
-        })}>核对版本</button>}
+        })}>{detail?.digest === item.digest ? labelsByKey['hub.pluginCollapse'] : '核对版本'}</button>}
         {admin && detail?.digest === item.digest && <>
           <div className="review-columns">
             {detail.previous && <ReviewVersion title="已上架版本" version={detail.previous}/>}
@@ -161,6 +165,6 @@ export default function CommunityReview({ api, admin, run, busy, close }) {
           </div>}
         </>}
       </section>)}
+      </>}
     </div>
-  </>
 }

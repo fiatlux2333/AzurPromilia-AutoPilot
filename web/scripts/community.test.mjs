@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { calculate } from './community-calculate.mjs'
+import { updateCount } from '../src/communityModel.ts'
 import { communityCards, visibleScreen, screenText, routeMaps, routeEntry, defaultRouteUi, chestAttempts, validChestLines, defaults, validArgs, observationPlan, initialPresets, initialPanel, copyDraft, codexCards } from '../src/communityModel.ts'
 
 test('one card per ID, numeric upgrade, rollback and blocked history', () => {
@@ -27,6 +28,16 @@ test('one card per ID, numeric upgrade, rollback and blocked history', () => {
   const rebuild = row('1.0.9', 'rebuild')
   assert.equal(communityCards({ installed: [on, rebuild], available: [] })[0].current, on)
   assert.equal(communityCards({ installed: [{ ...on, enabled: false }, rebuild], available: [] })[0].current, rebuild)
+  const staged = { installed: [on, off], available: [off.item] }
+  assert.equal(communityCards(staged)[0].download, undefined)
+  assert.equal(communityCards(staged)[0].newer, off)
+  assert.equal(updateCount(staged), 1)
+  assert.equal(updateCount({ installed: [], available: [next.item] }), 0)
+  assert.equal(updateCount({ installed: [on], available: [on.item] }), 0)
+  const replacement = row('1.0.9', 'published', false, false, 'hub')
+  const same = communityCards({ installed: [on, replacement], available: [replacement.item] })[0]
+  assert.equal(same.download, undefined)
+  assert.equal(same.newer, replacement)
 })
 
 test('plugin screen binds data and displays only the active page', () => {

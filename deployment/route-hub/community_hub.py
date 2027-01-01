@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
-from app.auth import require_admin, require_user
+from app.auth import get_current_user, require_admin, require_user
 from app.community_pack import LIMIT, digest, read_plugin
 from app.next_hub import names, store, plugin_author
 
@@ -23,6 +23,8 @@ def initialize():
           reason TEXT NOT NULL DEFAULT '', body BLOB NOT NULL, PRIMARY KEY(id,version));
         CREATE TABLE IF NOT EXISTS community_reviews (
           digest TEXT NOT NULL, actor INTEGER NOT NULL, action TEXT NOT NULL, reason TEXT NOT NULL, ts INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS community_favorites (
+          uid INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(uid,id));
         """)
 
 
@@ -67,12 +69,28 @@ def submit(file: UploadFile, user=Depends(require_user)):
 
 
 @router.get("/submissions")
-def submissions(user=Depends(require_user), page: Annotated[int, Query(ge=1, le=2**31 - 1)] = 1):
+def submissions(user=Depends(require_user), page: Annotated[int, Query(ge=1, le=2**31 - 1)] = 1,
+                mine: bool = False, state: str = "", q: Annotated[str, Query(max_length=100)] = ""):
     size = 300
+    clauses, args = [], []
+    if mine or not user["is_admin"]:
+        clauses.append("owner=?")
+        args.append(user["id"])
+    if state:
+        clauses.append("state=?")
+        args.append(state)
     with store() as db:
-        rows = db.execute("""SELECT meta,state,owner,submitted,reason FROM community_versions v
-            JOIN community_authors USING(id) WHERE owner=? OR ? ORDER BY (state='pending') DESC, v.rowid DESC LIMIT ? OFFSET ?""",
-            (user["id"], bool(user["is_admin"]), size + 1, (page - 1) * size)).fetchall()
+        if q.strip():
+            term = q.strip().lower()
+            authors = names(r[0] for r in db.execute("SELECT DISTINCT owner FROM community_authors"))
+            owners = [uid for uid, name in authors.items() if term in name.lower()]
+            clauses.append("""(instr(lower(v.id || ' ' || v.version || ' ' || json_extract(meta,'$.title')
+                || ' ' || json_extract(meta,'$.author')),?) OR owner IN (SELECT value FROM json_each(?)))""")
+            args.extend((term, json.dumps(owners)))
+        where = " AND ".join(clauses) or "1"
+        rows = db.execute(f"""SELECT meta,state,owner,submitted,reason FROM community_versions v
+            JOIN community_authors USING(id) WHERE {where} ORDER BY (state='pending') DESC, v.rowid DESC LIMIT ? OFFSET ?""",
+            (*args, size + 1, (page - 1) * size)).fetchall()
     authors = names(row["owner"] for row in rows[:size])
     return {"canSubmit": plugin_author(user), "hasMore": len(rows) > size, "items": [
         dict(json.loads(row["meta"]), state=row["state"], owner=row["owner"], ownerName=authors.get(row["owner"]),
@@ -125,30 +143,62 @@ def review(sha: str, body: Review, user=Depends(require_admin)):
     return {"state": body.state}
 
 
+def published(db, schema, workspace):
+    packages, blocked = {}, []
+    for row in db.execute("SELECT id,version,digest,meta,state,submitted FROM community_versions WHERE state IN ('approved','blocked')"):
+        key = row["id"]
+        if row["state"] == "blocked":
+            blocked.append({k: row[k] for k in ("id", "version", "digest")})
+            continue
+        item = json.loads(row["meta"])
+        if "workspace" in item and (schema != "2" or workspace != item["workspace"]):
+            continue
+        # Rows submitted before schema negotiation were validated as v1.
+        version = item.get("schemaVersion", 1)
+        if type(version) is not int or version not in (1, 2) or (version == 2 and schema != "2"):
+            continue
+        if schema == "2":
+            item["schemaVersion"] = version
+        else:
+            item.pop("schemaVersion", None)
+        order = version_order(row)
+        if key not in packages or order > packages[key][0]:
+            packages[key] = (order, item, row["submitted"])
+    return packages, blocked
+
+
 @router.get("/catalog")
 def catalog(schema: str = "1", workspace: str = ""):
-    packages, blocked = {}, []
+    # Keep the desktop protocol independent of account-specific workshop fields.
     with store() as db:
-        for row in db.execute("SELECT id,version,digest,meta,state FROM community_versions WHERE state IN ('approved','blocked')"):
-            key = row["id"]
-            if row["state"] == "blocked":
-                blocked.append({k: row[k] for k in ("id", "version", "digest")})
-                continue
-            item = json.loads(row["meta"])
-            if "workspace" in item and (schema != "2" or workspace != item["workspace"]):
-                continue
-            # Rows submitted before schema negotiation were validated as v1.
-            version = item.get("schemaVersion", 1)
-            if type(version) is not int or version not in (1, 2) or (version == 2 and schema != "2"):
-                continue
-            if schema == "2":
-                item["schemaVersion"] = version
-            else:
-                item.pop("schemaVersion", None)
-            order = version_order(row)
-            if key not in packages or order > packages[key][0]:
-                packages[key] = (order, item)
-    return {"packages": [item for _, item in packages.values()], "blocked": blocked}
+        packages, blocked = published(db, schema, workspace)
+    return {"packages": [item for _, item, _ in packages.values()], "blocked": blocked}
+
+
+@router.get("/browse")
+def browse(user=Depends(get_current_user)):
+    uid = user["id"] if user else None
+    with store() as db:
+        packages, _ = published(db, "2", "chestRoute")
+        owners = {r["id"]: r["owner"] for r in db.execute("SELECT id,owner FROM community_authors") if r["id"] in packages}
+        saved = {r[0] for r in db.execute("SELECT id FROM community_favorites WHERE uid=?", (uid,))}
+    authors = names(owners.values())
+    items = [dict(item, ownerName=authors.get(owners.get(key)), mine=uid is not None and owners.get(key) == uid,
+                  saved=key in saved, submitted=submitted) for key, (_, item, submitted) in packages.items()]
+    return {"items": sorted(items, key=lambda item: item["submitted"], reverse=True)}
+
+
+@router.put("/favorite/{key}")
+def favorite(key: str, active: bool, user=Depends(require_user)):
+    with store() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if active:
+            if not db.execute("SELECT 1 FROM community_versions WHERE id=? AND state='approved'", (key,)).fetchone():
+                raise HTTPException(404, "插件尚未通过审核或已下架")
+            db.execute("INSERT OR IGNORE INTO community_favorites VALUES (?,?)", (user["id"], key))
+        else:
+            db.execute("DELETE FROM community_favorites WHERE uid=? AND id=?", (user["id"], key))
+    return {"saved": active}
 
 
 @router.get("/download/{sha}")

@@ -161,7 +161,10 @@ internal sealed partial class Shell
                     }
                     else if (type.GetString() == "plugins")
                     {
-                        HubEvent(new { type = "plugins" });
+                        // A remote card can focus a catalog entry, never start a download or approve it.
+                        var digest = msg.TryGetProperty("digest", out var value) && value.ValueKind == JsonValueKind.String
+                            ? value.GetString() : null;
+                        HubEvent(new { type = "plugins", focus = PackFiles.IsHash(digest) ? digest : null });
                         return;
                     }
                     else if (type.GetString() is not ("choose" or "import")) return;

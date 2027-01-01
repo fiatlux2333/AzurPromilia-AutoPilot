@@ -4,6 +4,7 @@ import CommunityCatalog from './CommunityCatalog'
 import { RouteLabels, RouteTag, routeType } from './RouteLabels'
 import { createRoot } from 'react-dom/client'
 import {
+  RefreshCw,
   House,
   Egg,
   Package,
@@ -250,10 +251,12 @@ function pic(a) {
 function App() {
   const [preview, allowPreview] = use(false)
   const [canSubmit, setCanSubmit] = use(false)
-  const [reviewKey, setReviewKey] = use(0)
+  const [channel, setChannel] = use('routes')
+  const [revision, setRevision] = use(0)
+  const [submission, submitted] = use(0)
+  const [destination, afterLogin] = use(null)
   const [nativeCatalog, setNativeCatalog] = use(false)
   const [nativePicker, setNativePicker] = use(false)
-  const [catalog, showCatalog] = use(false)
   const [items, set] = use([]),
     [list, layout] = use(localStorage.hubView === 'list'),
     [tab, section] = use(0),
@@ -311,12 +314,24 @@ function App() {
       wait(false)
     }
   }
-  async function reload(center = tab === 4) {
+  async function reload(center = tab === 4, zone = area, refreshPlugins = true) {
     const id = ++seq.current
+    load(true)
     fail('')
     try {
       const result = await api('/resources?manage=' + center)
       if (id !== seq.current) return
+      if (center && zone === 1) {
+        const posts = await api('/comments')
+        if (id !== seq.current) return
+        allComments(posts)
+      }
+      if (center && zone === 2) {
+        const diagnostics = await api('/api/admin/diagnostics')
+        if (id !== seq.current) return
+        status(diagnostics.items)
+      }
+      if (refreshPlugins) setRevision(n => n + 1)
       allowPreview(result.community)
       setCanSubmit(result.canSubmitPlugin)
       account(result.user)
@@ -328,17 +343,14 @@ function App() {
       if (id === seq.current) load(false)
     }
   }
-  function openReview() {
-    showCatalog(false)
-    setReviewKey(key => key + 1)
-  }
-  function go(i) {
+  function go(i, next, zone = 0) {
     if ((i === 2 || i === 3) && !user) {
+      afterLogin(i)
       show('account')
       return
     }
-    setReviewKey(0)
-    showCatalog(false)
+    const keepPlugins = (i === 2 || i === 3) && plugins
+    setChannel(next ?? (i === 1 || keepPlugins ? 'plugins' : 'routes'))
     section(i)
     feature(false)
     query('')
@@ -347,11 +359,11 @@ function App() {
     region('')
     order(i === 3 ? 2 : 0)
     show('')
-    manage(0)
+    manage(zone)
     thread([])
     allComments([])
     status([])
-    reload(i === 4)
+    reload(i === 4, zone, i === tab && next == null)
   }
   function add(incoming, more) {
     if (!Array.isArray(incoming) || !incoming.length || incoming.length + (more ? routes.length : 0) > 40) {
@@ -418,7 +430,21 @@ function App() {
   useEffect(() => {
     localStorage.hubView = list ? 'list' : 'cards'
   }, [list])
-  const source = items.filter((a) => !a.hidden && [!a.pack, !!a.pack, a.saved, a.mine][tab])
+  const personal = tab === 2 || tab === 3
+  const library = items.filter(a => !a.hidden && (!personal || (tab === 2 ? a.saved : a.mine)))
+  const hasPacks = library.some(a => a.pack)
+  const packs = (personal || tab === 1) && ((!preview && tab === 1) || (channel === 'packs' && hasPacks))
+  const plugins = preview && !packs && (tab === 1 || (personal && channel === 'plugins') || (tab === 4 && area === 3))
+  const source = library.filter(a => !!a.pack === packs)
+  const clear = () => query('')
+  function switchChannel(value) {
+    setChannel(value)
+    clear()
+    feature(false)
+    kind('全部')
+    filterFolders(false)
+    region('')
+  }
   const matches = (a) =>
     [a.title, a.author, a.type, meta(a), a.description, ...a.lines.map((l) => l.name)]
       .join(' ')
@@ -456,8 +482,8 @@ function App() {
         const data = new FormData()
         data.append('file', files[0])
         await api('/packs', 'POST', data)
-        toast('插件已发布')
-        go(1)
+        toast(COMMUNITY_LABELS['hub.pluginPackPublished'])
+        go(1, 'packs')
         return
       }
       if (files.reduce((sum, f) => sum + f.size, 0) > 10485760) throw Error('请选择合计不超过 10 MB 的线路')
@@ -515,7 +541,7 @@ function App() {
     run(async () => {
       const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(120000) })
       if (!response.ok || response.headers.get('content-type') !== 'application/octet-stream')
-        throw Error('插件下载失败，请刷新后重试')
+        throw Error(COMMUNITY_LABELS['hub.pluginPackError'])
       const file = await response.blob()
       const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
       const hash = Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, '0')).join('')
@@ -598,7 +624,7 @@ function App() {
     return (
       <button className="button compact primary" disabled={!!a.hidden} onClick={() => open(a, 'import')}>
         <Download size={15} />
-        {a.pack ? '下载插件' : !host ? '下载线路' : a.folder ? '批量导入' : '一键导入'}
+        {a.pack ? COMMUNITY_LABELS['hub.pluginPackDownload'] : !host ? '下载线路' : a.folder ? '批量导入' : '一键导入'}
       </button>
     )
   }
@@ -723,7 +749,7 @@ function App() {
   const search = (
     <label className="search">
       <Search size={15} />
-      <input type="search" placeholder="搜索名称、作者" value={q} onChange={(e) => query(e.target.value)} />
+      <input type="search" maxLength={100} placeholder={plugins ? COMMUNITY_LABELS['hub.pluginSearch'] : '搜索名称、作者'} value={q} onChange={(e) => query(e.target.value)} />
     </label>
   )
 
@@ -751,12 +777,9 @@ function App() {
     show('publish')
   }
   function loadArea(i) {
-    run(async () => {
-      if (i === 1) allComments(await api('/comments'))
-      if (i === 2) status((await api('/api/admin/diagnostics')).items)
-      manage(i)
-      query('')
-    })
+    manage(i)
+    query('')
+    reload(true, i, area === i)
   }
   function authenticate(e) {
     e.preventDefault()
@@ -765,6 +788,11 @@ function App() {
       await api('/api/auth/' + (register ? 'register' : 'login'), 'POST', data)
       if (!(await reload())) throw Error('未能读取账号，请检查浏览器是否允许 Cookie')
       signup(false)
+      if (modal === 'account' && destination != null) {
+        section(destination)
+        switchChannel(plugins ? 'plugins' : 'routes')
+        afterLogin(null)
+      }
       if (modal !== 'pluginUpload') show(modal === 'login' ? 'publish' : '')
     })
   }
@@ -810,11 +838,13 @@ function App() {
     </form>
   )
   const close = () => {
-    if (!busy) show(modal === 'login' ? 'publish' : '')
+    if (!busy) {
+      afterLogin(null)
+      show(modal === 'login' ? 'publish' : '')
+    }
   }
   const diagnostics = '/api/admin/diagnostics/'
-  const adminRows =
-    area === 0
+  const adminRows = tab !== 4 || !admin || area === 3 ? [] : area === 0
       ? items.filter(matches).map((a) => (
           <div className="adminrow" key={a.id}>
             <span className="thumb">{pic(a)}</span>
@@ -895,35 +925,33 @@ function App() {
         {!host && <h1>创意工坊</h1>}
         <div className="tabs">
           {(admin ? [...tabs, '管理中心'] : tabs).map((s, i) => (
-            <button key={s} aria-current={tab === i || undefined} onClick={() => go(i)}>
+            <button key={s} aria-current={tab === i || undefined} disabled={busy} onClick={() => go(i)}>
               {s}
             </button>
           ))}
         </div>
         <div className="grow" />
+        <button className="button compact" disabled={busy || loading} onClick={() => reload()}>
+          <RefreshCw size={15} />{COMMUNITY_LABELS[loading ? 'hub.pluginRefreshing' : 'hub.pluginRefresh']}
+        </button>
         <button className="acct" onClick={() => show('account')}>
           <UserRound size={16} />
           {user?.name || '登录'}
         </button>
         {(tab !== 1 || preview) && <button className="button compact primary" disabled={busy}
-          onClick={() => tab === 1 ? show('pluginUpload') : upload(false)}>
+          onClick={() => plugins || tab === 1 ? show('pluginUpload') : upload(false)}>
           <CloudUpload size={16} />
-          {COMMUNITY_LABELS[tab === 1 ? 'hub.uploadPlugin' : 'hub.uploadRoute']}
+          {COMMUNITY_LABELS[plugins || tab === 1 ? 'hub.uploadPlugin' : 'hub.uploadRoute']}
         </button>}
       </header>
       <div className="page">
-        {preview && catalog && tab === 1 ? (
-          <CommunityCatalog api={api} embedded={!!host} close={() => showCatalog(false)} />
-        ) : canSubmit && reviewKey > 0 && user && tab === 1 ? (
-          <CommunityReview key={reviewKey} api={api} admin={admin} run={run} busy={busy} close={() => setReviewKey(0)} />
-        ) : tab === 4 && admin ? (
-          <>
-            <div className="bar">
+        {tab === 4 && admin ? (
+            <div className="bar pack-bar">
               <div className="segments">
-                {controls.map((s, i) => (
+                {(preview ? [...controls, COMMUNITY_LABELS['hub.pluginReview']] : controls).map((s, i) => (
                   <button
                     key={s}
-                    className={area === i ? 'on' : ''}
+                    disabled={busy} className={area === i ? 'on' : ''}
                     onClick={() => {
                       loadArea(i)
                     }}
@@ -940,30 +968,42 @@ function App() {
               )}
               {area !== 2 && search}
             </div>
-            <div className="panel adminbox">{error || (adminRows.length ? adminRows : <p>暂无内容</p>)}</div>
-          </>
         ) : (
-          <>
-            <div className={tab === 1 ? 'bar pack-bar' : 'bar'}>
-              <div className="segments">
-                {(tab === 1 ? ['全部', ...Object.values(packTypes)] : ['全部', '巡航', '刷闪']).map(
+            <div className="bar pack-bar">
+              {(personal || tab === 1 && hasPacks && preview) && <div className="segments">
+                {[
+                  personal && ['routes', 'hub.pluginRoutes'],
+                  preview && ['plugins', 'hub.pluginTab'],
+                  hasPacks && ['packs', 'hub.pluginResources'],
+                ].filter(Boolean).map(([key, label]) => {
+                  const on = key === (plugins ? 'plugins' : packs ? 'packs' : 'routes')
+                  return <button key={key} className={on ? 'on' : ''} aria-pressed={on} disabled={busy}
+                    onClick={() => switchChannel(key)}>{COMMUNITY_LABELS[label]}</button>
+                })}
+              </div>}
+              {plugins ? <>
+                {tab === 1 && !hasPacks && <strong className="line"><Puzzle size={17}/>{COMMUNITY_LABELS['hub.pluginPublic']}</strong>}
+                {tab === 1 && user && <button className="button compact" disabled={busy}
+                  onClick={() => go(3, 'plugins')}>{COMMUNITY_LABELS['hub.mySubmissions']}</button>}
+                {tab === 1 && admin && <button className="button compact" disabled={busy}
+                  onClick={() => go(4, 'plugins', 3)}>{COMMUNITY_LABELS['hub.pluginReview']}</button>}
+                <div className="grow" />
+                {search}
+              </> : <>
+              {!packs && <div className="segments">
+                {['全部', '巡航', '刷闪'].map(
                   (s) => (
                     <button key={s} className={type === s ? 'on' : ''} aria-pressed={type === s} onClick={() => kind(s)}>
                       {s}
                     </button>
                   ),
                 )}
-              </div>
-              {tab !== 1 && <button className={'filter ' + (foldersOnly ? 'lit' : '')}
+              </div>}
+              {!packs && <button className={'filter ' + (foldersOnly ? 'lit' : '')}
                 aria-pressed={foldersOnly} title="只看文件夹，可与线路用途和地图一起筛选" onClick={() => filterFolders(!foldersOnly)}>
                 <Folder size={15} />只看文件夹
               </button>}
-              {preview && tab === 1 && <button className="button compact primary"
-                onClick={() => nativeCatalog ? host.postMessage({ type: 'plugins' }) : showCatalog(true)}>
-                {nativeCatalog ? '社区插件 · 安装和更新' : '社区插件'}</button>}
-              {canSubmit && tab === 1 && user && <button className="button compact"
-                onClick={openReview}>{COMMUNITY_LABELS[admin ? 'hub.pluginReview' : 'hub.mySubmissions']}</button>}
-              {tab === 3 ? (
+              {tab === 3 && !packs ? (
                 <button className="button compact" onClick={() => startFolder()}>
                   <Folder size={14} />
                   新建文件夹
@@ -978,7 +1018,7 @@ function App() {
                   推荐
                 </button>
               )}
-              {tab !== 1 && tab !== 3 && (
+              {!packs && tab !== 3 && (
                 <select aria-label="筛选地图" value={map} onChange={(e) => region(e.target.value)}>
                   <option value="">全部地图</option>
                   {Object.entries(maps).map(([k, s]) => (
@@ -1001,8 +1041,10 @@ function App() {
                 {btn('卡片视图', Grid2X2, () => layout(false), !list)}
                 {btn('列表视图', Rows3, () => layout(true), list)}
               </div>
+              </>}
             </div>
-            {loading ? (
+        )}
+        {loading && !revision ? (
               <div className="empty">正在读取资源…</div>
             ) : error ? (
               <div className="empty">
@@ -1011,11 +1053,26 @@ function App() {
                   重试
                 </button>
               </div>
+            ) : !user && (personal || tab === 4) ? (
+              <div className="empty"><button className="button" onClick={() => show('account')}>登录</button></div>
+            ) : plugins && (tab === 3 || tab === 4) ? (
+              <CommunityReview key={tab + '-' + submission} api={api} admin={tab === 4 && admin} run={run} busy={busy}
+                q={q} clear={clear} revision={revision} toast={toast} />
+            ) : tab === 4 ? (
+              <div className="panel adminbox">{adminRows.length ? adminRows : <p>暂无内容</p>}</div>
+            ) : plugins ? (
+              <CommunityCatalog key={tab} api={api} host={host} nativeCatalog={nativeCatalog} saved={tab === 2}
+                user={user} revision={revision} q={q} clear={clear} run={run} busy={busy} toast={toast}
+                login={() => show('account')} browse={() => go(1)} />
             ) : !shown.length ? (
               <div className="empty">
                 <FolderOpen size={38} />
                 <h2>{source.length ? '没有符合条件的资源' : '这里还没有资源'}</h2>
-                {source.length || tab !== 0 ? (
+                {source.length ? (
+                  <button className="link" onClick={() => switchChannel(packs ? 'packs' : 'routes')}>
+                    {COMMUNITY_LABELS['hub.pluginClear']}
+                  </button>
+                ) : tab !== 0 ? (
                   <button className="link" onClick={() => go(0)}>
                     浏览全部线路
                   </button>
@@ -1030,8 +1087,6 @@ function App() {
                 {shown.map(card)}
               </div>
             )}
-          </>
-        )}
       </div>
       {modal && (!['detail', 'hide', 'import'].includes(modal) || r) && (
         <div
@@ -1047,7 +1102,7 @@ function App() {
                   {
                     detail: r?.folder ? '文件夹详情' : '资源详情',
                     publish: target ? '编辑发布内容' : folder ? '新建文件夹' : '确认发布',
-                    import: r?.pack ? '下载插件' : host ? '导入到 NEXT' : '下载线路',
+                    import: r?.pack ? COMMUNITY_LABELS['hub.pluginPackDownload'] : host ? '导入到 NEXT' : '下载线路',
                     account: '工坊账号',
                     login: '登录后发布',
                     pluginUpload: COMMUNITY_LABELS['hub.uploadPlugin'],
@@ -1143,8 +1198,8 @@ function App() {
                   accountForm
                 ) : modal === 'pluginUpload' ? (
                   canSubmit ? <CommunityUpload api={api} host={host} nativePicker={nativePicker} run={run} busy={busy} close={close} submitted={state => {
-                    show('')
-                    openReview()
+                    submitted(n => n + 1)
+                    go(3, 'plugins')
                     toast(COMMUNITY_LABELS['hub.pluginState'] + ' · ' + state)
                   }} /> : <p role="alert">{COMMUNITY_LABELS['hub.pluginDenied']}</p>
                 ) : modal === 'publish' ? (

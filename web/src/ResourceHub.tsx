@@ -14,10 +14,11 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
   const locked = useActive() || starting || savingSettings || resources.installing
   const [ready, setReady] = useState(false)
   const [plugins, showPlugins] = useState(false)
-  const [requested, requestVersion] = useState<string>()
+  const [focus, focusVersion] = useState<string>()
+  const [packs, showPacks] = useState(false)
   useEffect(() => {
     if (!ready || installed || catalogRequest === undefined) return
-    requestVersion(catalogRequest)
+    focusVersion(catalogRequest)
     setCatalogRequest(undefined)
     showPlugins(true)
   }, [ready, installed, catalogRequest, setCatalogRequest])
@@ -49,6 +50,7 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
           return request('hubView', { action: 'send', message: { type: 'publish', routes: [route] } })
         }).catch(e => { if (active) report(e) })
       } else if (!modal.current && value?.type === 'plugins') {
+        focusVersion(value.focus)
         showPlugins(true)
       } else if (!modal.current && value?.type === 'choose') {
         select([])
@@ -141,10 +143,18 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
 
   const choosing = mode === 'choose'
   return <>
-    {installed && <Workshop />}
+    {installed && <div className="installed-library">
+      <div className="segments">
+        <button aria-pressed={!packs} onClick={() => showPacks(false)}>{t('community.title')}</button>
+        <button aria-pressed={packs} onClick={() => showPacks(true)}>{t('hub.pluginResources')}</button>
+      </div>
+      {packs ? <Workshop /> : <div className="page page-scroll plugins">
+        <Community key={String(japanese)} locked={locked} start={start} disabled={disabledPlugins}/>
+      </div>}
+    </div>}
     {!installed && plugins && <div className="page page-scroll plugins">
-      <button className="button" onClick={() => { requestVersion(undefined); showPlugins(false) }}>{t('community.back')}</button>
-      <Community key={String(japanese)} locked={locked} start={start} disabled={disabledPlugins} workshop requested={requested}/>
+      <button className="button" onClick={() => { focusVersion(undefined); showPlugins(false) }}>{t('community.back')}</button>
+      <Community key={String(japanese)} locked={locked} start={start} disabled={disabledPlugins} workshop focus={focus}/>
     </div>}
     <section style={{ height: '100%', display: installed || plugins ? 'none' : 'flex', background: 'color-mix(in srgb, var(--base) 58%, var(--panel))' }}>
       <div ref={slot} style={{ flex:1, minHeight:0, display:'grid', placeItems:'center' }}>
