@@ -1,5 +1,5 @@
 import React, { useState as use, useEffect, useRef } from 'react'
-import CommunityReview from './CommunityReview'
+import CommunityReview, { CommunityUpload } from './CommunityReview'
 import CommunityCatalog from './CommunityCatalog'
 import { RouteLabels, RouteTag, routeType } from './RouteLabels'
 import { createRoot } from 'react-dom/client'
@@ -250,7 +250,7 @@ function pic(a) {
 function App() {
   const [preview, allowPreview] = use(false)
   const [canSubmit, setCanSubmit] = use(false)
-  const [review, openReview] = use(false)
+  const [reviewKey, setReviewKey] = use(0)
   const [nativeCatalog, setNativeCatalog] = use(false)
   const [catalog, showCatalog] = use(false)
   const [items, set] = use([]),
@@ -327,12 +327,16 @@ function App() {
       if (id === seq.current) load(false)
     }
   }
+  function openReview() {
+    showCatalog(false)
+    setReviewKey(key => key + 1)
+  }
   function go(i) {
     if ((i === 2 || i === 3) && !user) {
       show('account')
       return
     }
-    openReview(false)
+    setReviewKey(0)
     showCatalog(false)
     section(i)
     feature(false)
@@ -759,7 +763,7 @@ function App() {
       await api('/api/auth/' + (register ? 'register' : 'login'), 'POST', data)
       if (!(await reload())) throw Error('未能读取账号，请检查浏览器是否允许 Cookie')
       signup(false)
-      show(modal === 'login' ? 'publish' : '')
+      if (modal !== 'pluginUpload') show(modal === 'login' ? 'publish' : '')
     })
   }
   const accountForm = user ? (
@@ -783,6 +787,7 @@ function App() {
   ) : (
     <form onSubmit={authenticate}>
       <p>沿用 APAP 账号。{modal === 'login' ? '登录后返回当前发布内容。' : ''}</p>
+      {modal === 'pluginUpload' && <p>{COMMUNITY_LABELS['hub.pluginLogin']}</p>}
       <input name="username" placeholder="用户名" autoComplete="username" required maxLength={24} />
       <input
         name="password"
@@ -898,16 +903,17 @@ function App() {
           <UserRound size={16} />
           {user?.name || '登录'}
         </button>
-        <button className="button compact primary" onClick={() => upload(false)}>
+        {(tab !== 1 || preview) && <button className="button compact primary" disabled={busy}
+          onClick={() => tab === 1 ? show('pluginUpload') : upload(false)}>
           <CloudUpload size={16} />
-          上传线路
-        </button>
+          {COMMUNITY_LABELS[tab === 1 ? 'hub.uploadPlugin' : 'hub.uploadRoute']}
+        </button>}
       </header>
       <div className="page">
         {preview && catalog && tab === 1 ? (
           <CommunityCatalog api={api} embedded={!!host} close={() => showCatalog(false)} />
-        ) : canSubmit && review && user && tab === 1 ? (
-          <CommunityReview api={api} admin={admin} run={run} busy={busy} close={() => openReview(false)} />
+        ) : canSubmit && reviewKey > 0 && user && tab === 1 ? (
+          <CommunityReview key={reviewKey} api={api} admin={admin} run={run} busy={busy} close={() => setReviewKey(0)} />
         ) : tab === 4 && admin ? (
           <>
             <div className="bar">
@@ -954,7 +960,7 @@ function App() {
                 onClick={() => nativeCatalog ? host.postMessage({ type: 'plugins' }) : showCatalog(true)}>
                 {nativeCatalog ? '社区插件 · 安装和更新' : '社区插件'}</button>}
               {canSubmit && tab === 1 && user && <button className="button compact"
-                onClick={() => openReview(true)}>{admin ? '插件审核' : '插件投稿'}</button>}
+                onClick={openReview}>{COMMUNITY_LABELS[admin ? 'hub.pluginReview' : 'hub.mySubmissions']}</button>}
               {tab === 3 ? (
                 <button className="button compact" onClick={() => startFolder()}>
                   <Folder size={14} />
@@ -1042,6 +1048,7 @@ function App() {
                     import: r?.pack ? '下载插件' : host ? '导入到 NEXT' : '下载线路',
                     account: '工坊账号',
                     login: '登录后发布',
+                    pluginUpload: COMMUNITY_LABELS['hub.uploadPlugin'],
                     hide: '下架资源',
                     diag: '诊断文件',
                   }[modal]
@@ -1130,8 +1137,14 @@ function App() {
               </>
             ) : (
               <div className="fields">
-                {modal === 'account' || modal === 'login' ? (
+                {modal === 'account' || modal === 'login' || (modal === 'pluginUpload' && !user) ? (
                   accountForm
+                ) : modal === 'pluginUpload' ? (
+                  canSubmit ? <CommunityUpload api={api} run={run} busy={busy} close={close} submitted={state => {
+                    show('')
+                    openReview()
+                    toast(COMMUNITY_LABELS['hub.pluginState'] + ' · ' + state)
+                  }} /> : <p role="alert">{COMMUNITY_LABELS['hub.pluginDenied']}</p>
                 ) : modal === 'publish' ? (
                   <>
                     <label>

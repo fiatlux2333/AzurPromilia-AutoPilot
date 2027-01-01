@@ -29,6 +29,45 @@ const status = { pending: '待审核', rejected: '已拒绝', approved: '已上�
 const labels = { approved: '通过', rejected: '拒绝', withdrawn: '撤回', blocked: '封禁' }
 const transitions = { pending: ['approved', 'rejected', 'blocked'], approved: ['withdrawn', 'blocked'], withdrawn: ['blocked'] }
 
+export function CommunityUpload({ api, run, busy, close, submitted }) {
+  const [file, select] = useState(null)
+  const [error, fail] = useState('')
+  function choose(event) {
+    const zip = event.target.files[0]
+    const invalid = zip && (!/\.zip$/i.test(zip.name) || !zip.size || zip.size > 512 * 1024)
+    select(invalid ? null : zip)
+    fail(invalid ? labelsByKey['community.archive'] : '')
+  }
+  function submit() {
+    run(async () => {
+      fail('')
+      const form = new FormData()
+      form.append('file', file)
+      try {
+        const { state } = await api('/plugins/submit', 'POST', form)
+        submitted(status[state])
+      } catch (e) {
+        fail(e.message.replace(/^community\.\w+/, key => labelsByKey[key] || key))
+      }
+    })
+  }
+  return <>
+    <p>{labelsByKey['hub.pluginHint']}</p>
+    <label>{labelsByKey['hub.pluginZip']}
+      <input type="file" autoFocus accept=".zip" disabled={busy} onChange={choose} />
+    </label>
+    <small>{labelsByKey['hub.pluginFiles']}</small>
+    {error && <p role="alert" className="danger">{error}</p>}
+    <div className="line">
+      <div className="grow" />
+      <button className="button" disabled={busy} onClick={close}>{labelsByKey['common.cancel']}</button>
+      <button className="button primary" disabled={busy || !file} onClick={submit}>
+        {labelsByKey[busy ? 'hub.pluginSubmitting' : 'hub.pluginSubmit']}
+      </button>
+    </div>
+  </>
+}
+
 export default function CommunityReview({ api, admin, run, busy, close }) {
   const [queue, set] = useState({ items: [], page: 1 })
   const [detail, show] = useState(null)
@@ -43,17 +82,6 @@ export default function CommunityReview({ api, admin, run, busy, close }) {
     } catch (e) { fail(e.message) }
   }
   useEffect(() => { refresh() }, [])
-  function submit(event) {
-    const file = event.target.files[0]
-    event.target.value = ''
-    if (!file) return
-    run(async () => {
-      const form = new FormData()
-      form.append('file', file)
-      await api('/plugins/submit', 'POST', form)
-      await refresh()
-    })
-  }
   function review(item, state) {
     run(async () => {
       await api('/plugins/review/' + item.digest, 'POST', { state, reason })
@@ -66,8 +94,6 @@ export default function CommunityReview({ api, admin, run, busy, close }) {
       <strong>社区插件 · {admin ? '版本审核' : '我的投稿'}</strong>
       <div className="grow"/>
       <button className="button compact" onClick={() => run(() => refresh())} disabled={busy}>刷新</button>
-      {queue.canSubmit && <label className="button primary compact">提交新版本
-        <input type="file" hidden accept=".zip" disabled={busy} onChange={submit}/></label>}
     </div>
     <div className="panel adminbox community-review">
       <p>{admin ? '待审核的版本排在前面。先核对投稿账号、权限和版本内容，再决定是否上架。' :
