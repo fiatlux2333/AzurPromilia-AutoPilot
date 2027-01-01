@@ -8,6 +8,7 @@ namespace Apap.Community.ChestHost;
 public sealed partial class DirectChests
 {
     private int _descents, _pressesAtDescent;
+    private LandingSupport? _blockedDescent;
     private long? _cameraLostAt, _mountWaitAt, _fixWaitAt;
     private bool _cameraTurned, _seekingSupport;
     private int _orientations, _padStalls;
@@ -16,6 +17,7 @@ public sealed partial class DirectChests
     private void ResetHover()
     {
         _descents = _pressesAtDescent = 0;
+        _blockedDescent = null;
         _cameraLostAt = _mountWaitAt = _fixWaitAt = null;
         _cameraTurned = _seekingSupport = false;
         _orientations = _padStalls = 0;
@@ -75,10 +77,17 @@ public sealed partial class DirectChests
             VerifyFacing && !persistent && _descents > 0 && (_unverifiedPress || !FacingConfirmed) ||
             _presses >= tour.Limit("maxPress", 5) || _distance is < .85 or > 2.4) return null;
         var (planned, extra, support) = tour.PlanDescent(stops[_index], _leg, _position, _z);
-        if (extra <= 0) return null;
+        if (extra <= 0)
+        {
+            if (_blockedDescent != support)
+                run.Log.Add("dailyChests.height", $"direct id={_spec.ChestId} mountedDescent=skip support={support} dist={_distance:F2} z={_z:F2} depth={_descents}");
+            _blockedDescent = support;
+            return null;
+        }
         int ms = (int)Math.Round(Math.Abs(game.StationaryFlightSeconds(-planned - extra, run.NowMs)) * 1000);
         if (ms is <= 0 or > 2000) return null;
         _descents++;
+        _blockedDescent = null;
         _tapSpeed = null;
         _turnsHere = 0;
         _lastFacingFan = -1;

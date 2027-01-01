@@ -115,23 +115,39 @@ public sealed partial class ChestTour
 
     public bool LandingSurface(ChestStop stop, WorldPoint at) => LandingSurface(stop.Spec, at);
 
+    // A flying mount can turn over a gap. This test never authorizes a
+    // descent, a dismount or a ground step.
+    public bool AirTurnClear(ChestStop stop, WorldPoint at)
+    {
+        double z = stop.Spec.ChestPosition.Z;
+        return !stop.Cave && stop.Walk == null && mesh.TryWorldToCell(atlas, at, out _, out _) &&
+            ClearLaunch(at, z) && (!mesh.TryObstacleHeight(atlas, at, out float top) || top <= z + 1.25) &&
+            (!mesh.TryGroundHeight(atlas, at, out float ground) || ground <= z + 1.25) &&
+            !mesh.WalkHeights(atlas, at).Any(h => h > z + 1.25);
+    }
+
     public (double Planned, double Extra, LandingSupport Support) PlanDescent(ChestStop stop, ChestLeg leg,
         WorldPoint at, double estimatedZ)
     {
         var support = DropSupport(stop, at);
-        if (support is not (LandingSupport.Full or LandingSupport.Inset or LandingSupport.Canopy) ||
-            Ground(stop, at) is not double floor) return (0, 0, support);
+        if (Ground(stop, at) is not double floor) return (0, 0, support);
         double z = stop.Spec.ChestPosition.Z;
+        // A ledge may have a real platform under the mount even though the
+        // outer walking footprint reaches over the edge. Stay on that layer.
+        bool shelf = support == LandingSupport.Ledge && Limit("landingMarginCm", 75) < 75 &&
+            !stop.Cave && stop.Walk == null && stop.Spec.AllowWalkDismount != false &&
+            Math.Abs(floor - z) <= .6 && AirTurnClear(stop, at) && HoverSurface(stop, at);
         bool full = support == LandingSupport.Full && CanProbeBelow(stop, leg, at);
         // Short pulses require a checked inner footprint. A covered entry must have
         // its own verified floor, even when a higher walkable layer is present.
-        bool verified = full || support == LandingSupport.Inset && ClearLaunch(at, z) ||
-            support == LandingSupport.Canopy || Override(stop.Spec)?.UnderCanopy == true && HoverSurface(stop, at);
+        bool verified = full || shelf || support == LandingSupport.Inset && ClearLaunch(at, z) ||
+            support == LandingSupport.Canopy || support is LandingSupport.Full or LandingSupport.Inset &&
+            Override(stop.Spec)?.UnderCanopy == true && HoverSurface(stop, at);
         if (!verified) return (0, 0, support);
         double goal = Math.Max(z, floor) + Limit("hoverCm", 15) / 100d;
         var (planned, extra) = ChestRequest.MountedDescent(atlas.DistanceMeters(at, stop.At),
             estimatedZ - goal, Limit("probeDepthCm", 150), full);
-        return (planned, extra, support);
+        return (planned, shelf ? Math.Min(extra, .6) : extra, support);
     }
 
     public WorldPoint? NearbyDescent(ChestRequest request, ChestStop stop, ChestLeg leg, WorldPoint from)
@@ -144,7 +160,7 @@ public sealed partial class ChestTour
             PlanDescent(stop, leg, candidate, stop.Spec.ChestPosition.Z + 2).Extra > 0, localOnly: true);
     }
 
-    // A small disk alone cannot authorize dismount or descent. Covered approaches
+    // A small disk alone cannot authorize dismount. Covered approaches
     // also need an approved footprint and an explicit surveyed entrance.
     public bool HoverSurface(ChestStop stop, WorldPoint at)
     {

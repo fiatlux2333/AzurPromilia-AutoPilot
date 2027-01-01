@@ -13,7 +13,7 @@ public sealed partial class DirectChests
     private WorldPoint? _hint;
     private WorldPoint? _failedPad;
     private Task? _record;
-    private int _index, _wp, _missed, _walkIndex, _walkDrops;
+    private int _index, _wp, _inboundIndex, _missed, _walkIndex, _walkDrops;
     private long _deadline, _walkReady;
     private bool _assigned, _onSite, _retry, _canLink, _airborne;
     private double _knownZ;
@@ -42,6 +42,7 @@ public sealed partial class DirectChests
 
     public void Resume(long releasedAt)
     {
+        _inbound = null;
         if (_travel == null || _onSite) { Reset(releasedAt); return; }
         _travel.Resume(releasedAt, _hint, _assigned);
         _deadline = releasedAt + 150000;
@@ -49,6 +50,7 @@ public sealed partial class DirectChests
 
     private void Depart(RunContext run, ChestStop stop)
     {
+        _inbound = null;
         game.Spatial.Attach(null);
         _wp = _walkIndex = _walkDrops = 0;
         _walkReady = 0;
@@ -63,12 +65,14 @@ public sealed partial class DirectChests
         if (stop.Walk == null)
         {
             var points = _leg.Route.Points;
+            int approach = _inboundIndex = ChestRequest.InboundIndex(points);
             int lead = tour.Limit("brakeLeadCm", 0);
-            bool align = lead > 0 && !stop.Cave && stop.Spec.AllowWalkDismount != false &&
-                points.Length >= 2 && points[^1].HoldTarget == null && tour.LandingSurface(stop, points[^1].Position);
+            bool align = lead > 0 && !stop.Cave &&
+                approach > 0 && points[approach] is { Kind: WaypointKind.Stop, Travel: Travel.Air, AltitudeSeconds: 0 } &&
+                tour.LandingSurface(stop, points[approach].Position);
             _travel = RouteMovement.Depart(game, atlas, _leg.Route, _leg.Origin, align
-                ? (index, here) => index == points.Length - 1 && ChestRequest.InboundBrake(points[^2].Position,
-                    points[^1].Position, here, points[^1].Radius, atlas.UnitsPerMeter, lead) : null);
+                ? (index, here) => index == approach && ChestRequest.InboundBrake(points[index - 1].Position,
+                    points[index].Position, here, points[index].Radius, atlas.UnitsPerMeter, lead) : null);
         }
         else
         {
@@ -119,6 +123,8 @@ public sealed partial class DirectChests
             var arrival = await _travel.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             if (game.BlockedReason is { } problem) return run.Unavailable(problem);
+            if (_wp >= _inboundIndex && frame != null && UseAxes)
+                ObserveInbound(frame, run.Live);
             if (arrival == Arrival.Approaching) return StepResult.Continue;
             if (arrival == Arrival.Review) return StepResult.Review;
             if (arrival != Arrival.Confirmed)
@@ -143,6 +149,7 @@ public sealed partial class DirectChests
                 _measuringAt = null;
                 _samplePending = true;
                 _fixes.Clear();
+                _inbound = null;
                 _course.Reset(false);
                 _stablePosition = false;
             }

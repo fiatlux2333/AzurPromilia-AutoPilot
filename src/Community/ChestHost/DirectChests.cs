@@ -96,6 +96,7 @@ public sealed partial class DirectChests : IActivity
     private void ResetApproach()
     {
         _course.Reset(false);
+        _rearTap = null;
         _fixes.Clear();
         _moveFrom = null;
         _rate = 0;
@@ -108,6 +109,7 @@ public sealed partial class DirectChests : IActivity
         _landingTarget = _missingAt = null;
         _seekingSupport = _evading = _checkFacing = _turned = false;
         _facingFrom = null;
+        _rollSign = 0;
         _tapSpeed = ArrowError = null;
         _padStalls = 0;
         _landingPulse = null;
@@ -140,9 +142,12 @@ public sealed partial class DirectChests : IActivity
         }
         if (frame.CaptureId != _source)
         {
+            if (_source != -1) _inbound = null;
+            _rearTap = null;
             _lastBoxView = null;
             _boxOffset = null;
             _facingFrom = null;
+            _rollSign = 0;
             _tapSpeed = ArrowError = null;
             _probe = false;
             _course.Reset(false);
@@ -170,6 +175,11 @@ public sealed partial class DirectChests : IActivity
             frame.Sequence > 0 && frame.Sequence <= _sequence) return Pending;
         _sequence = frame.Sequence;
         _stamp = frame.CapturedMs;
+        if (_rollSign != 0)
+        {
+            ContinueRoll(frame, scene, run, cancel);
+            return Pending;
+        }
         if (settling && _pressedAt == 0)
         {
             WatchPrompt(frame, scene);
@@ -255,6 +265,7 @@ public sealed partial class DirectChests : IActivity
         }
         var cone = game.Locator?.ReadCamera(frame, scene, _position, run.Live.Confidence);
         if (!game.IsCurrent(frame)) return Pending;
+        cone = ArrivalCone(frame, scene, cone);
         double? facing = _course.Observe(cone, null, UseAxes && !_ground ? null : scene.HeadingDeg,
             frame.CapturedMs, scene.Flying);
         if (facing == null && (scene.CameraDeg ?? game.FarmCamera(frame, scene, _position, run.Live.Confidence)) is { } angle)
@@ -278,7 +289,8 @@ public sealed partial class DirectChests : IActivity
     private bool Locate(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
     {
         if (frame.CapturedMs < _nextFix) return false;
-        _nextFix = frame.CapturedMs + 65;
+        _cloudView = frame.Source == CaptureMode.Cloud;
+        _nextFix = frame.CapturedMs + (UseAxes && _facingFrom != null && !_cloudView ? 45 : 65);
         var fix = game.Locator?.LocatePrecise(frame, scene, _position, cancel);
         cancel.ThrowIfCancellationRequested();
         if (!game.IsCurrent(frame)) return false;
@@ -294,8 +306,7 @@ public sealed partial class DirectChests : IActivity
             }
             return false;
         }
-        bool cloud = frame.Source == CaptureMode.Cloud;
-        if (_fixes.TryPeek(out var first) && frame.CapturedMs - first.Time > (cloud ? 9000 : 1250)) _fixes.Clear();
+        if (_fixes.TryPeek(out var first) && frame.CapturedMs - first.Time > (_cloudView ? 9000 : 1250)) _fixes.Clear();
         bool wasStable = _stablePosition;
         _stablePosition = false;
         if (ApproachWindow.Add(_fixes, point, frame.CapturedMs, scene.HeadingDeg, atlas.UnitsPerMeter, tour.Limit("fixSpreadCm", 35) / 100d) is not { } here)
@@ -359,9 +370,9 @@ public sealed partial class DirectChests : IActivity
         bool reachable = _distance is >= .82 and <= 3.2;
         double reach = tour.Limit("reachCm", 215) / 100d;
         bool near = _distance >= (_descents > 0 ? .85 : .95) && _distance <= reach;
-        if (_evading && near && Supported(tour.DropSupport(stops[_index], _position)) &&
-            (_landingTarget is not { } goal || atlas.DistanceMeters(_position, goal) <= .35 ||
-                tour.PlanDescent(stops[_index], _leg, _position, _z).Extra > 0))
+        if (_evading && near && (tour.PlanDescent(stops[_index], _leg, _position, _z).Extra > 0 ||
+            Supported(tour.DropSupport(stops[_index], _position)) &&
+            (_landingTarget is not { } goal || atlas.DistanceMeters(_position, goal) <= .35)))
         {
             _evading = false;
             _landingTarget = null;
@@ -449,7 +460,7 @@ public sealed partial class DirectChests : IActivity
                 case "orient" when VerifyFacing && scene.CameraDeg is double view:
                     result = OrientMount(scene, run, view, arrival: true);
                     break;
-                case "face" when Math.Abs(turn) > 9:
+                case "face" when Math.Abs(turn) > 9 && (!near || !UseAxes || _turns < 3):
                     result = Aim(run, scene, turn);
                     break;
                 case "move" when Math.Abs(turn) <= 10 && !near:
@@ -535,8 +546,8 @@ public sealed partial class DirectChests : IActivity
             ?? (_ground ? new[] { "probe", "scan", "step", "finish" } : ["probe", "scan", "land", "review"]);
         foreach (string action in choices)
         {
-            // Run the direction keys against the current camera. Only turn the
-            // view for a subsequent menu search, after the body correction.
+            // Keep the camera established by the package's face action until
+            // the body turn or interaction finishes. Scan owns the side views.
             bool keepView = axes && (action == "orient" || action == "probe" && canProbe &&
                 FacingConfirmed && (_blindAttempts == 0 || _retryProbe || box));
             if (!keepView && Math.Abs(yaw) > 10) return Aim(run, scene, yaw);
@@ -691,6 +702,8 @@ public sealed partial class DirectChests : IActivity
     private HandoffStepResult Aim(RunContext run, Scene scene, double yaw)
     {
         if (++_turns > 6) return Review(run, "direct_turn_limit");
+        _inbound = null;
+        _rearTap = null;
         _turned = true;
         game.TurnToward(run, scene, yaw, options.TurnSettleMs, _course);
         _ready = run.NowMs + options.TurnSettleMs;
@@ -714,6 +727,7 @@ public sealed partial class DirectChests : IActivity
     private HandoffStepResult Key(RunContext run, string binding, int ms, int settle)
     {
         if (binding is "jump" or "descend") _verticalAt = run.NowMs;
+        else if (binding != "interact") _inbound = null;
         return Send(run, new(binding == "interact" ? InputKind.Tap : InputKind.Hold, game.Settings.Bindings[binding], ms), settle);
     }
 
@@ -736,7 +750,7 @@ public sealed partial class DirectChests : IActivity
     private HandoffStepResult Exit(RunContext run, ChestOutcome outcome)
     {
         run.Release();
-        run.Log.Add("dailyChests.interact", $"direct id={_spec.ChestId} end={outcome.Reason} dist={_distance:F2} moves={_moves} presses={_presses} scrolls={_scrolls} corrections={_corrections} landingMoves={_landMoves}");
+        run.Log.Add("dailyChests.interact", $"direct id={_spec.ChestId} end={outcome.Reason} dist={_distance:F2} moves={_moves} presses={_presses} scrolls={_scrolls} corrections={_corrections} landingMoves={_landMoves} descents={_descents} turns={_orientations} turnMs={_facingMs} error={ArrowError:F1} boxSamples={_boxSamples}");
         return new(true, HandoffStage.Complete, outcome with
         {
             Detected = outcome.Detected || _sawChest || _presses > _blindAttempts || _fighting || _scrolls > 0,

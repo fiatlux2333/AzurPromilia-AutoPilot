@@ -341,6 +341,43 @@ internal static partial class Program
             ChestRequest.TurnAxis(0, 205, null, 350) == -2 &&
             ChestRequest.TurnAxis(0, 205, null, 317) == -3 &&
             ChestRequest.TurnAxis(0, 26, null, 340) == 1, "clockwise and counterclockwise rolling keys");
+        string SingleKey(double camera, double arrow, int sign) =>
+            ApproachWindow.Keys(ChestRequest.RollingAxis(camera, arrow, sign)).Single();
+        Check(SingleKey(0, 0, -1) == "left" && SingleKey(0, 286, -1) == "left" &&
+            SingleKey(0, 285, -1) == "backward" && SingleKey(0, 196, -1) == "backward" &&
+            SingleKey(0, 195, -1) == "right" && SingleKey(0, 105, -1) == "forward" &&
+            SingleKey(350, 65, 1) == "backward" && SingleKey(350, 155, 1) == "left" &&
+            SingleKey(270, 64, -1) == "right" && SingleKey(270, 15, -1) == "forward",
+            "single cardinal swaps 15 degrees before each quarter including 102102");
+        Check(ChestRequest.RollingAxis(0, 286, -1, -4) == -4 &&
+            ChestRequest.RollingAxis(0, 74, 1, 4) == 4 &&
+            ChestRequest.RollingAxis(0, 196, 1, 4) == -2 &&
+            ChestRequest.RollingAxis(270, 15, -1, 2) == 0,
+            "arrow jitter cannot reverse a switch and the next key wraps across north");
+        for (int camera = 0; camera < 360; camera += 5)
+        for (int arrow = 0; arrow < 360; arrow++)
+        foreach (int sign in new[] { -1, 1 })
+        {
+            int direction = ChestRequest.RollingAxis(camera, arrow, sign);
+            double lead = sign * Geometry.Turn(arrow, camera + direction * 45);
+            if (lead is <= 15 or > 105 || ApproachWindow.Keys(direction).Length != 1)
+                throw new Exception("rolling input left the selected arc");
+        }
+        Check(ChestRequest.InboundAgrees(70, 70.1, 70) && ChestRequest.InboundAgrees(359, 2, 1) &&
+            !ChestRequest.InboundAgrees(278, 70.1, 70) && !ChestRequest.InboundAgrees(70, 70.1, 278) &&
+            !ChestRequest.InboundAgrees(70, double.NaN, 70) && ChestRequest.TurnAxis(70, 239.1, null, 70) == 2,
+            "a verified incoming course keeps the right-hand axis for a rear target");
+        int rearAxis = ChestRequest.TurnAxis(278, 239.1, null, 70);
+        Check(rearAxis == -3 && ChestRequest.CrossedRear(70, 51, 239.1, 238.7) &&
+            ChestRequest.TurnAxis(278, 238.7, null, 51) == 1 &&
+            ChestRequest.TurnAxis(278, 238.7, null, 51, (rearAxis, 278)) == rearAxis &&
+            ChestRequest.TurnAxis(70, 238.7, null, 51, (rearAxis, 278)) == -2 &&
+            ChestRequest.TurnAxis(278, 91, null, 51, (rearAxis, 278)) == ChestRequest.TurnAxis(278, 91, null, 51),
+            "102110: a measured rear crossing cannot immediately reverse the effective diagonal");
+        Check(ChestRequest.CrossedRear(51, 66, 238.7, 239.7) && ChestRequest.CrossedRear(352, 8, 180, 180) &&
+            !ChestRequest.CrossedRear(58, 61, 239, 239) && !ChestRequest.CrossedRear(51, 66, 60, 60) &&
+            !ChestRequest.CrossedRear(70, 51, 239.1, 211) && !ChestRequest.CrossedRear(86, 14, 230, 230),
+            "both rear crossings, wraparound, jitter, front overshoot and inconsistent headings");
         for (int yaw = 0; yaw < 360; yaw += 5)
         for (int delta = -180; delta <= 180; delta++)
         {
@@ -351,6 +388,11 @@ internal static partial class Program
                 Math.Abs(Geometry.Turn(yaw + 45 * axis, delta)) >= Math.Abs(delta))
                 throw new Exception("direction key points away from the short turn");
         }
+        Check(ChestRequest.AxisPulse(.96, 6.87, 162, null, 120, 950, true, false, axisError: -90).Ms == 80 &&
+            ChestRequest.AxisPulse(.98, 6.87, 174, .55, 120, 950, true, true, axisError: 98).Ms == 120 &&
+            ChestRequest.AxisPulse(.98, 6.87, 174, .55, 120, 950, true, true, axisError: 0).Ms <= 44 &&
+            ChestRequest.AxisPulse(.98, 6.87, 174, .55, 120, 950, true, true, axisError: double.NaN) == default,
+            "short radial clearance does not restrict a safe lateral turn");
         Check(ChestRequest.AxisPulse(1.06, 9.71, 147, null, 120, 950, true, false).Ms is >= 70 and <= 80 &&
             ChestRequest.AxisPulse(1.03, 6.87, 109, null, 120, 950, true, false).Ms >= 60 &&
             ChestRequest.AxisPulse(1.44, 9.71, 117, .36, 120, 895, true, true).Ms == 120 &&
@@ -448,6 +490,13 @@ internal static partial class Program
         Check(drift.Trim == -20, "negative trim across north");
         drift.Observe(.01, 350, 15);
         Check(drift.Trim == 0, "insufficient travel clears trim");
+        var startLeg = new Waypoint(0, 25, WaypointKind.Takeoff);
+        var level = new Waypoint(55, 0, Travel: Travel.Air) { HoldTarget = new(.2, Z: 267) };
+        var drop = level with { AltitudeSeconds = -2.58778, HoldTarget = new(.2, Z: 243.71) };
+        Check(ChestRequest.InboundIndex([startLeg, level, drop]) == 1 &&
+            ChestRequest.InboundIndex([startLeg, level, drop, level with { X = 57 }]) == 3 &&
+            ChestRequest.InboundIndex([startLeg, level]) == 1 && ChestRequest.InboundIndex([level, drop]) == 0,
+            "the last horizontal leg supplies the braking corridor even with a vertical tail");
         foreach (var units in new[] { 1.0, .84 })
         {
             var from = new WorldPoint(0, -2 * units);
@@ -472,6 +521,12 @@ internal static partial class Program
                 is { } shelf && shelf.DistanceTo(narrow) < .02 * units, "narrow support between nominal rings");
             Check(landingRequest.NearbyLanding(new(0, 0), from, units, _ => false) == null, "no unverified landing");
         }
+        Check(ChestRequest.LandingPulse(.47, 6.87, .11, 85) == 137 &&
+            ChestRequest.LandingPulse(.97, 6.87, .12, 140) == 190 &&
+            ChestRequest.LandingPulse(.47, 6.87, .03, 85) == 70 &&
+            ChestRequest.LandingPulse(.47, 6.87, double.PositiveInfinity, 140) == 70 &&
+            ChestRequest.LandingPulse(.47, 6.87, .12, 0) == 70,
+            "102104: extend only advancing short corrections on the same recovery pad");
         Check(ChestRequest.CanReposition(3, 4, 0, double.PositiveInfinity, 1.8) &&
             ChestRequest.CanReposition(4, 4, 3, .32, .26) && ChestRequest.CanReposition(6, 4, 3, .41, .25),
             "progress to one nearby destination earns bounded extra moves");

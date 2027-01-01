@@ -7,7 +7,7 @@ namespace Apap.Community.ChestHost;
 
 public sealed partial class DirectChests
 {
-    private int _corrections, _presses, _scrolls, _blindAttempts, _fallbacks, _landMoves, _combatDrops;
+    private int _corrections, _presses, _scrolls, _blindAttempts, _fallbacks, _landMoves, _combatDrops, _landingMs;
     private long _pressedAt, _lastBlind, _firstPress, _menuUntil, _combatLanding, _attackLog, _skillAt, _lastTarget, _fightAt;
     private long _beforeReward, _turnAt, _rewardAt, _quietAt;
     private long _ultimateAt;
@@ -349,9 +349,11 @@ public sealed partial class DirectChests
         if (Math.Abs(yaw) > 15) return Aim(run, scene, yaw);
         _landMoves++;
         _turns = 0;
+        double gained = _landingGap - gap;
         _landingGap = gap;
         _landingPulse = (_position, camera);
-        int pulse = Math.Clamp((int)Math.Round(atlas.DistanceMeters(_position, next) * 1000 / game.ForwardFlightRate(run.NowMs)), 70, 140);
+        int pulse = _landingMs = ChestRequest.LandingPulse(atlas.DistanceMeters(_position, next),
+            game.ForwardFlightRate(run.NowMs), gained, _evading && !_fighting && next == destination ? _landingMs : 0);
         run.Log.Add(_fighting ? "dailyChests.combat" : "dailyChests.interact", $"direct id={_spec.ChestId} reposition={_landMoves} dist={_distance:F2} support={support} gap={gap:F2} ms={pulse} camera={camera:F1} bearing={desired:F1} trim={_drift.Trim:F1} to={destination}");
         return Key(run, "forward", pulse, 220);
     }

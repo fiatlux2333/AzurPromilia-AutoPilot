@@ -37,6 +37,23 @@ public sealed record ChestRequest(string MapId, int Limit, int DistanceCm, int F
         previous is double a && heading is double b && double.IsFinite(bearing + a + b) &&
         Math.Abs(Geometry.Turn(a, b)) <= 12 ? Math.Abs(Geometry.Turn(b, bearing)) : null;
 
+    // Only forward flight supplies an independent check of the key axes. A
+    // stationary arrow alone is never a camera measurement.
+    public static bool InboundAgrees(double view, double course, double arrow) =>
+        Math.Abs(Geometry.Turn(view, course)) < 21 && Math.Abs(Geometry.Turn(arrow, course)) < 22 &&
+        Math.Abs(Geometry.Turn(view, arrow)) < 22;
+
+    // Crossing the rear axis flips the sign of the shortest turn. If the arrow
+    // is already rotating onto that side, don't undo the tap with its inverse.
+    public static bool CrossedRear(double before, double after, double oldBearing, double bearing)
+    {
+        double prior = Geometry.Turn(before, oldBearing);
+        double next = Geometry.Turn(after, bearing);
+        double delta = Geometry.Turn(before, after);
+        return Math.Abs(prior) >= 135 && Math.Abs(next) >= 135 && prior * next < 0 &&
+            Math.Abs(delta) is >= 8 and <= 50 && delta * next > 0;
+    }
+
     // On a slope the supported approach can sit above the chest's anchor.
     public static bool WithinTurnHeight(double z, double chest, double? sameLayerFloor) =>
         z >= chest - 2 && z <= Math.Max(chest, sameLayerFloor ?? chest) + 2;
@@ -52,15 +69,32 @@ public sealed record ChestRequest(string MapId, int Limit, int DistanceCm, int F
 
     // Lead the observed arrow by at most a quarter turn. As it turns the next
     // key rolls into the neighbouring sector, stopping at the chest direction.
-    public static int TurnAxis(double camera, double bearing, double? boxOffset, double? arrow = null)
+    public static int TurnAxis(double camera, double bearing, double? boxOffset, double? arrow = null,
+        (int Direction, double View)? rearTap = null)
     {
         if (arrow is double heading)
         {
             double delta = Geometry.Turn(heading, bearing);
             if (Math.Abs(delta) > 90)
-                return ApproachWindow.Eighth(camera, heading + Math.CopySign(90, delta));
+            {
+                int axis = ApproachWindow.Eighth(camera, heading + Math.CopySign(90, delta));
+                if (rearTap is { } last && Math.Abs(delta) >= 135 &&
+                    Math.Abs(Geometry.Turn(last.View, camera)) <= 12 && Math.Abs(axis - last.Direction) is >= 3 and <= 5)
+                    return last.Direction;
+                return axis;
+            }
         }
         return ApproachWindow.Eighth(camera, bearing + Math.Clamp(boxOffset ?? 0, -2, 2));
+    }
+
+    // A held direction turns the mount towards that camera axis. Change to
+    // the next cardinal 15 degrees early, keeping the chosen sense across north.
+    public static int RollingAxis(double camera, double arrow, int sign, int? previous = null)
+    {
+        double phase = sign * Geometry.Turn(camera, arrow);
+        int axis = (int)(Math.Floor((phase + 15) / 90) + 1) * 2 * sign;
+        // Do not undo a switch when two arrow readings straddle the threshold.
+        return previous is int prior && (axis - prior - sign * 2) % 8 != 0 ? prior : axis;
     }
 
     // A chest prompt disappeared inside a measured turn. The signed time
@@ -79,9 +113,10 @@ public sealed record ChestRequest(string MapId, int Limit, int DistanceCm, int F
     // Short taps while turning mostly slew the mount. Budget a wider margin than
     // the last measured speed, then shorten the tap as the arrow comes around.
     public static (int Ms, double Travel) AxisPulse(double distance, double speed, double? error,
-        double? measured, int maxMs, int remaining, bool canBack, bool retry, int returnMs = 0)
+        double? measured, int maxMs, int remaining, bool canBack, bool retry, int returnMs = 0,
+        double axisError = 0)
     {
-        if (!double.IsFinite(distance + speed) || distance is < .85 or > 2.4 || speed is < 2 or > 26 ||
+        if (!double.IsFinite(distance + speed + axisError) || distance is < .85 or > 2.4 || speed is < 2 or > 26 ||
             remaining < 25 || maxMs is < 60 or > 120 || error > 180 || error == null && retry ||
             (returnMs == 0 ? error <= 25 : error is not (>= 0 and <= 25) || returnMs is < 25 or > 55) ||
             !double.IsFinite((error ?? 0) + (measured ?? 0)) || measured < 0) return default;
@@ -94,7 +129,15 @@ public sealed record ChestRequest(string MapId, int Limit, int DistanceCm, int F
         }
         int limit = error switch { null => 45, <= 40 => 60, <= 65 => 85, _ => measured == null ? 80 : 120 };
         if (returnMs > 0) limit = returnMs;
-        int ms = Math.Min(Math.Min(cap, limit), (int)(1000 * Math.Min(.55, distance - .87) / rate));
+        // Only the inward component spends the gap to the lid. SupportedTurn
+        // still checks both swept segments and the outer interaction radius.
+        double room = distance - .87;
+        if (error is >= 65 && room > 0)
+        {
+            double angle = Math.Min(error.Value, Math.Abs(axisError));
+            room /= Math.Max(.1, Math.Cos(angle * Math.PI / 180));
+        }
+        int ms = Math.Min(Math.Min(cap, limit), (int)(1000 * Math.Min(.55, room) / rate));
         if (ms >= 25) return (ms, ms * rate / 1000);
         if (!canBack || returnMs > 0 || error == null || distance >= 1.35) return default;
         int back = Math.Min(Math.Min(cap, remaining - 60), (int)(550 / speed));
@@ -154,6 +197,14 @@ public sealed record ChestRequest(string MapId, int Limit, int DistanceCm, int F
             heightAboveHover is < -2 or > 8 || depthCm <= 0) return default;
         double planned = Math.Max(0, heightAboveHover);
         return (planned, Math.Min(8 - planned, Math.Min(depthCm, fullSupport ? 200 : 100) / 100d));
+    }
+
+    // A level stop and the vertical hold that follows it can share the same XY.
+    public static int InboundIndex(Waypoint[] points)
+    {
+        int i = points.Length - 1;
+        while (i > 0 && points[i - 1].Position == points[i].Position) i--;
+        return i;
     }
 
     public static bool InboundBrake(WorldPoint start, WorldPoint planned, WorldPoint here,
@@ -245,6 +296,17 @@ public sealed record ChestRequest(string MapId, int Limit, int DistanceCm, int F
     public static bool CanReposition(int used, int budget, int extra, double previous, double remaining) =>
         used < budget || used < budget + extra && double.IsFinite(previous) && previous - remaining >= .04 &&
         remaining <= 1.2;
+
+    // On a slow, converging approach allow for the mount's start-up lag. Never
+    // extrapolate a stalled or receding move, or carry speed to another pad.
+    public static int LandingPulse(double meters, double speed, double gain, int priorMs)
+    {
+        double normal = 1000 * meters / speed;
+        int pulse = Math.Clamp((int)Math.Round(normal), 70, 140);
+        if (priorMs <= 0 || !double.IsFinite(gain) || gain < .04 || meters > 1.2) return pulse;
+        double adjusted = Math.Min(2 * normal, .5 * meters * priorMs / gain);
+        return Math.Clamp((int)Math.Round(adjusted), pulse, 190);
+    }
 
     // Search outwards from the approach side. The caller must recheck the actual landing position.
     public WorldPoint? LandingStep(WorldPoint chest, WorldPoint from, double units, Func<WorldPoint, bool> safe)
