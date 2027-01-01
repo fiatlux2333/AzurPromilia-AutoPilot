@@ -157,6 +157,13 @@ export function routeMaps(entries: { mapId: string }[], order: string[]) {
   return [...order.filter(id => maps.has(id)), ...[...maps].filter(id => !order.includes(id))]
 }
 
+export function routeEntry<T extends { id: string; mapId: string }>(
+  entries: T[], maps: string[], currentMap?: string, runningEntry?: string,
+) {
+  return entries.find(e => e.id === runningEntry) ??
+    entries.find(e => e.mapId === currentMap) ?? entries.find(e => e.mapId === maps[0]) ?? entries[0]
+}
+
 export type RoutePoint = { id: string; connected: boolean; path: import('./model').Point[]; segment: number; x: number; y: number; z: number; cave: boolean; walk: boolean }
 export type CommunityPlan = { id: string; label: string } & (
   | { op: 'task.patrol'; mapId: 'sprout-valley' | 'felis'; routeId: string }

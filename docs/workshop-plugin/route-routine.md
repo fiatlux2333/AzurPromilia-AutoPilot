@@ -105,6 +105,8 @@ python community_pack.py decide my-route flow.scan --args '{"flying":true,"probe
 
 `routine.screen` 允许插件自己编排地图侧栏、数据绑定和交互，见 [界面 SDK](screen.md)。声明 screen 时它接管 ui.header 和 ui.details 的排版。地图顺序和箭头仍由 ui 提供。
 
+空闲时路线工作区读取 APAP 当前地图，手动切图会同步保存。若插件不支持当前地图，界面显示插件排序中的第一张可用地图，打开页面不会修改全局选择。任务执行时跟随实际入口，结束后继续使用用户选择的地图。
+
 可选的 routine.ui 由插件提供，四个字段一起声明。mapOrder 指定地图标签顺序，未列出的可用地图追加到末尾。header 对 maps、tabs、controls 三组组件排序。details 按顺序展示 identity、coordinates、segment 中的一项或多项。arrows 取 current 或 off。各数组内不可重复。示例见 chest-direct/plugin.json。宿主提供组件实现，保留权限、确认、停止和错误提示。旧包未声明 ui 时使用默认布局。
 
 ## 给编程 Agent

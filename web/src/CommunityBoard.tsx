@@ -4,7 +4,7 @@ import { request, useActive, useSnapshot } from './bridge'
 import { emergencyStop, useWorkspace } from './workspace'
 import { mapName, t } from './text'
 import { report } from './ui'
-import { defaultRouteUi, routeMaps, chestAttempts, validChestLines } from './communityModel'
+import { defaultRouteUi, routeMaps, routeEntry, chestAttempts, validChestLines } from './communityModel'
 import type { CommunityPanel, CommunityRow, Outcome, RoutePoint } from './communityModel'
 import type { Point } from './model'
 import { PluginScreen } from './PluginScreen'
@@ -19,7 +19,7 @@ export default function CommunityBoard() {
 }
 
 function RouteBoard({ row, panel }: { row: CommunityRow; panel: CommunityPanel }) {
-  const { start, starting, home, openBoard } = useWorkspace()
+  const { start, starting, home, openBoard, selectMap, switchingMap } = useWorkspace()
   const live = useSnapshot()
   const active = useActive()
   const board = live?.communityRun?.digest === row.item.digest && live.plugin === 'daily-chests' ? live.communityRun : null
@@ -29,8 +29,7 @@ function RouteBoard({ row, panel }: { row: CommunityRow; panel: CommunityPanel }
   }).sort((a, b) => b.limit - a.limit)
   const ui = panel.program.routine?.ui ?? defaultRouteUi
   const maps = routeMaps(entries, ui.mapOrder)
-  const [mapId, setMap] = useState(entries.find(e => e.id === board?.entry)?.mapId ?? maps[0])
-  const selected = entries.find(e => active && board ? e.id === board.entry : e.mapId === mapId) ?? entries[0]
+  const selected = routeEntry(entries, maps, home?.atlas.id, active ? board?.entry : undefined)
   const route = panel.routes?.[selected.mapId]
   const atlas = home?.atlases.find(a => a.id === selected.mapId)
   const watching = !!board && board.entry === selected.id
@@ -64,7 +63,7 @@ function RouteBoard({ row, panel }: { row: CommunityRow; panel: CommunityPanel }
   const points = useMemo(() => running ? board?.lines ?? candidates : offer?.lines ?? candidates,
     [running, runId, candidates, offer])
   const current = running ? Math.min(live?.goalIndex ?? 0, points.length) : 0
-  const locked = active || busy || starting || !!offer
+  const locked = active || busy || starting || switchingMap || !!offer
   const index = running ? Math.min(current, points.length - 1) : focus
   const item = points[index]
   const planned = !!offer || running || checked.size === points.length
@@ -80,13 +79,14 @@ function RouteBoard({ row, panel }: { row: CommunityRow; panel: CommunityPanel }
     return () => clearTimeout(timer)
   }, [offer])
   useEffect(() => {
-    if (running) { confirm(null); reveal(undefined); choose(undefined); setMap(selected.mapId) }
+    if (running) { confirm(null); reveal(undefined); choose(undefined) }
     if (!active && previous.current) { select(0); void openBoard(row) }
     previous.current = running
   }, [running, active])
-  useEffect(() => { choose(undefined); confirm(null); select(0); reveal(undefined) }, [route])
+  useEffect(() => { choose(undefined); confirm(null); select(0); reveal(undefined) }, [route, selected.id])
+  useEffect(() => { show(false); expire(false) }, [selected.mapId])
   function changeMap(map: string) {
-    if (!locked && entries.some(e => e.mapId === map)) { setMap(map); show(false); expire(false) }
+    if (!locked && maps.includes(map)) void selectMap(map).catch(report)
   }
   const toggle = useCallback((i: number) => {
     const p = points[i]
@@ -200,7 +200,7 @@ function RouteBoard({ row, panel }: { row: CommunityRow; panel: CommunityPanel }
           {offer ? <div className="sdk-confirm">{t('community.chestNotice')}
             <button className="link" onClick={() => confirm(null)}>{t('board.cancel')}</button>
           </div> : <small>{t('board.policy')}</small>}
-          <button className="button primary" disabled={busy || active || starting || !checked.size}
+          <button className="button primary" disabled={busy || active || starting || switchingMap || !checked.size}
             onClick={() => void (offer ? launch() : prepare())}>{offer ? <ShieldCheck size={16}/> : <Play size={16}/>}
             {offer ? t('board.confirm', { n: points.length }) : t('community.prepare')}</button>
         </>}

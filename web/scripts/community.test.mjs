@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { calculate } from './community-calculate.mjs'
-import { communityCards, visibleScreen, screenText, routeMaps, defaultRouteUi, chestAttempts, validChestLines, defaults, validArgs, observationPlan, initialPresets, initialPanel, copyDraft, codexCards } from '../src/communityModel.ts'
+import { communityCards, visibleScreen, screenText, routeMaps, routeEntry, defaultRouteUi, chestAttempts, validChestLines, defaults, validArgs, observationPlan, initialPresets, initialPanel, copyDraft, codexCards } from '../src/communityModel.ts'
 
 test('one card per ID, numeric upgrade, rollback and blocked history', () => {
   function row(version, digest, enabled = false, blocked = false, source = 'local') {
@@ -44,6 +44,16 @@ test('route tabs follow plugin order independently of action serialization', () 
   assert.deepEqual(routeMaps(entries, defaultRouteUi.mapOrder), ['sprout-valley', 'felis'])
   assert.deepEqual(routeMaps(entries, ['felis']), ['felis', 'sprout-valley'])
   assert.deepEqual(routeMaps(entries.slice(0, 1), defaultRouteUi.mapOrder), ['felis'])
+})
+
+test('route workspace follows the shared map unless following a specific running entry', () => {
+  const entries = [{ id: 'city', mapId: 'felis' }, { id: 'valley', mapId: 'sprout-valley' }, { id: 'short', mapId: 'felis' }]
+  const maps = routeMaps(entries, defaultRouteUi.mapOrder)
+  assert.equal(routeEntry(entries, maps, 'felis').id, 'city')
+  assert.equal(routeEntry(entries, maps, 'sprout-valley', 'short').id, 'short')
+  assert.equal(routeEntry(entries, maps, 'sprout-valley').id, 'valley')
+  assert.equal(routeEntry(entries, maps, 'unsupported').id, 'valley')
+  assert.equal(routeEntry(entries.slice(0, 1), ['felis'], 'sprout-valley').id, 'city')
 })
 
 test('rejected teleport landings stay selectable without erasing earlier chest results', () => {

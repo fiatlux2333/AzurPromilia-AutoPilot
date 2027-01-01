@@ -46,10 +46,10 @@ export function CommunityRouteMap({ atlas, points, focus, processed, locked, run
       if (!layers.chests && !hot) return
       const icon = L.divIcon({ className: 'sdk-chest-pin' + (hot ? ' hot' : '') + (muted || i < processed ? ' visited' : ''),
         html: String(i + 1), iconSize: [22, 22], iconAnchor: [11, 11] })
-      const label = document.createElement('span')
-      label.textContent = planned ? t('board.segment', { n: p.segment }) + ' · ' + p.id : p.id
+      const title = planned ? t('board.segment', { n: p.segment }) + ' · ' + p.id : p.id
       const marker = L.marker(latLng(p), { icon, zIndexOffset: hot ? 900 : 0, keyboard: !running,
-        autoPanOnFocus: false, title: label.textContent }).bindTooltip(label, { direction: 'top', offset: [0, -12] }).addTo(group)
+        autoPanOnFocus: false, title }).addTo(group)
+      marker.getElement()?.setAttribute('aria-label', title)
       if (!running && !locked) marker.on('click', () => select(i))
     })
     const drawArrows = () => {
