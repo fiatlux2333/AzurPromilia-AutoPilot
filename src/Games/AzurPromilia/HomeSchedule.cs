@@ -7,7 +7,7 @@ public sealed record NestPlan(int Number, int[] Seconds, int Scroll, DateTimeOff
 
 public sealed record BuildingPosition(string Kind, int Number, int Scroll, DateTimeOffset? LastSeen = null);
 
-public sealed record HomeVisit(string Module, int Number, DateTimeOffset At, Job Job, bool Estimated);
+public sealed record HomeVisit(string Module, int Number, DateTimeOffset At, Job Job, bool Estimated, bool Retry = false);
 
 public sealed record HomeIndex(int Mill = 0, DateTimeOffset Scanned = default, NestPlan[]? Nests = null,
     int MillScroll = 0, DateTimeOffset MillChecked = default,
@@ -27,7 +27,9 @@ public sealed class HomeAlarm
     private int GroupEnd(int start)
     {
         int end = start;
-        while (end + 1 < Visits.Length && Visits[end + 1].At - Visits[start].At <= TimeSpan.FromMinutes(5)) end++;
+        var window = Visits[start].Retry ? TimeSpan.Zero : TimeSpan.FromMinutes(5);
+        while (end + 1 < Visits.Length && Visits[end + 1].Retry == Visits[start].Retry &&
+            Visits[end + 1].At - Visits[start].At <= window) end++;
         return end;
     }
 
@@ -70,6 +72,21 @@ public sealed class HomeAlarm
         var others = Visits.Where(v => v.Job.Community != visit.Job.Community ||
             v.Module != visit.Module || v.Number != visit.Number);
         Visits = visit.At == default ? others.ToArray() : others.Append(visit).OrderBy(v => v.At).ToArray();
+    }
+
+    public HomeVisit[] Pending(string module, CommunityBinding? community) =>
+        Visits.Where(v => v.Module == module && v.Job.Community == community).ToArray();
+
+    // Only defer the original due records. A successful reading may already have
+    // removed or replaced some siblings, even if the whole visit was partial.
+    public bool Defer(long generation, HomeVisit[] attempted, DateTimeOffset now)
+    {
+        if (generation != _generation) return false;
+        bool Failed(HomeVisit v) => v.At <= now && attempted.Any(original => ReferenceEquals(original, v));
+        if (!Visits.Any(Failed)) return false;
+        Visits = Visits.Select(v => Failed(v)
+            ? v with { At = now.AddMinutes(5), Estimated = true, Retry = true } : v).OrderBy(v => v.At).ToArray();
+        return true;
     }
 
     // If the first group stays overdue, give the other ready groups a turn. Freeze the

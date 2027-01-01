@@ -16,6 +16,20 @@ internal static class SmeltPlan
 
     public static int Quantity(int requested, int maximum) => requested == 0 ? maximum : Math.Min(requested, maximum);
 
+    public static bool Selected(IEnumerable<string> keys, int recipe, bool requireProduct)
+    {
+        string product = "metal" + recipe, card = "selectedRecipe" + recipe;
+        bool confirmed = false;
+        foreach (string key in keys)
+        {
+            if (key == product) confirmed = true;
+            else if (key == card) confirmed |= !requireProduct;
+            else if (key.StartsWith("metal", StringComparison.Ordinal) || key.StartsWith("selectedRecipe", StringComparison.Ordinal))
+                return false;
+        }
+        return confirmed;
+    }
+
     public static int[] Conflicts(IEnumerable<(string Kind, int Number)> candidates)
     {
         var found = candidates.Distinct().ToArray();
