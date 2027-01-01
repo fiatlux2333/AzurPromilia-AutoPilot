@@ -1,5 +1,6 @@
 import React, { useState as use, useEffect, useRef } from 'react'
 import CommunityReview from './CommunityReview'
+import CommunityCatalog from './CommunityCatalog'
 import { RouteLabels, RouteTag, routeType } from './RouteLabels'
 import { createRoot } from 'react-dom/client'
 import {
@@ -248,7 +249,10 @@ function pic(a) {
 }
 function App() {
   const [preview, allowPreview] = use(false)
+  const [canSubmit, setCanSubmit] = use(false)
   const [review, openReview] = use(false)
+  const [nativeCatalog, setNativeCatalog] = use(false)
+  const [catalog, showCatalog] = use(false)
   const [items, set] = use([]),
     [list, layout] = use(localStorage.hubView === 'list'),
     [tab, section] = use(0),
@@ -312,7 +316,8 @@ function App() {
     try {
       const result = await api('/resources?manage=' + center)
       if (id !== seq.current) return
-      allowPreview(result.canSubmitPlugin)
+      allowPreview(result.community)
+      setCanSubmit(result.canSubmitPlugin)
       account(result.user)
       set(result.items.map(normalize))
       return result.user
@@ -328,6 +333,7 @@ function App() {
       return
     }
     openReview(false)
+    showCatalog(false)
     section(i)
     feature(false)
     query('')
@@ -372,6 +378,7 @@ function App() {
         const root = document.documentElement.dataset
         root.theme = data.theme
         root.palette = data.palette
+        setNativeCatalog(data.pluginCatalog === true)
       }
       if (data.type === 'publish') {
         add(data.routes, append.current)
@@ -897,7 +904,9 @@ function App() {
         </button>
       </header>
       <div className="page">
-        {preview && review && user && tab === 1 ? (
+        {preview && catalog && tab === 1 ? (
+          <CommunityCatalog api={api} embedded={!!host} close={() => showCatalog(false)} />
+        ) : canSubmit && review && user && tab === 1 ? (
           <CommunityReview api={api} admin={admin} run={run} busy={busy} close={() => openReview(false)} />
         ) : tab === 4 && admin ? (
           <>
@@ -918,7 +927,7 @@ function App() {
               <div className="grow" />
               {area === 0 && (
                 <button className="button compact" onClick={() => pack.current.click()}>
-                  发布插件包
+                  发布数据包
                 </button>
               )}
               {area !== 2 && search}
@@ -927,7 +936,7 @@ function App() {
           </>
         ) : (
           <>
-            <div className="bar">
+            <div className={tab === 1 ? 'bar pack-bar' : 'bar'}>
               <div className="segments">
                 {(tab === 1 ? ['全部', ...Object.values(packTypes)] : ['全部', '巡航', '刷闪']).map(
                   (s) => (
@@ -941,7 +950,10 @@ function App() {
                 aria-pressed={foldersOnly} title="只看文件夹，可与线路用途和地图一起筛选" onClick={() => filterFolders(!foldersOnly)}>
                 <Folder size={15} />只看文件夹
               </button>}
-              {preview && tab === 1 && user && <button className="button compact"
+              {preview && tab === 1 && <button className="button compact primary"
+                onClick={() => nativeCatalog ? host.postMessage({ type: 'plugins' }) : showCatalog(true)}>
+                {nativeCatalog ? '社区插件 · 安装和更新' : '社区插件'}</button>}
+              {canSubmit && tab === 1 && user && <button className="button compact"
                 onClick={() => openReview(true)}>{admin ? '插件审核' : '插件投稿'}</button>}
               {tab === 3 ? (
                 <button className="button compact" onClick={() => startFolder()}>

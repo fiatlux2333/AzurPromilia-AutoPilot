@@ -1,0 +1,286 @@
+using Apap.Core;
+using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Vision;
+using Apap.Plugins.DailyChests;
+
+namespace Apap.Community.ChestHost;
+
+public sealed partial class DirectChests
+{
+    private ChestLeg _leg = null!;
+    private IRouteTravel? _travel;
+    private Positioning? _walk;
+    private WorldPoint? _hint;
+    private WorldPoint? _failedPad;
+    private Task? _record;
+    private int _index, _wp, _missed, _walkIndex, _walkDrops;
+    private long _deadline, _walkReady;
+    private bool _assigned, _onSite, _retry, _canLink, _airborne;
+    private double _knownZ;
+    private bool _approachConfirmed;
+    private readonly BossEscapeGuard _transitBoss = new();
+
+    public Action<ChestVisit[]>? Recorded { get; init; }
+    public string Label => "task.dailyChests";
+    public int Count => stops.Length;
+    public string MapId => atlas.Id;
+    public bool RouteBoundary => _record == null && _travel == null && _walk == null && !_onSite && _shift == null;
+    public bool ResumeAfterTakeover => true;
+
+    public void Reset(long releasedAt)
+    {
+        game.Reset();
+        game.Spatial.Attach(null);
+        bridge.SetHandoffActive(false);
+        _travel = null;
+        _walk = null;
+        _onSite = _canLink = false;
+        _shift = null;
+        _shiftRetried = _shiftMoved = false;
+        _hint = null;
+    }
+
+    public void Resume(long releasedAt)
+    {
+        if (_travel == null || _onSite) { Reset(releasedAt); return; }
+        _travel.Resume(releasedAt, _hint, _assigned);
+        _deadline = releasedAt + 150000;
+    }
+
+    private void Depart(RunContext run, ChestStop stop)
+    {
+        game.Spatial.Attach(null);
+        _wp = _walkIndex = _walkDrops = 0;
+        _walkReady = 0;
+        _assigned = _approachConfirmed = false;
+        _transitBoss.Reset();
+        _leg = !_retry && stop.Leg.Connected && _canLink && _hint is { } from
+            ? tour.Continue(stop, from, _knownZ, _airborne,
+                tour.DepartureExit(stops[_index - 1], from, _knownZ, _airborne, _shiftMoved)) : stop.Rescue;
+        if (!_leg.Connected) _hint = null;
+        var first = _leg.Route.Points[0];
+        _deadline = run.NowMs + 150000;
+        if (stop.Walk == null)
+        {
+            var points = _leg.Route.Points;
+            int lead = tour.Limit("brakeLeadCm", 0);
+            bool align = lead > 0 && !stop.Cave && stop.Spec.AllowWalkDismount != false &&
+                points.Length >= 2 && points[^1].HoldTarget == null && tour.LandingSurface(stop, points[^1].Position);
+            _travel = RouteMovement.Depart(game, atlas, _leg.Route, _leg.Origin, align
+                ? (index, here) => index == points.Length - 1 && ChestRequest.InboundBrake(points[^2].Position,
+                    points[^1].Position, here, points[^1].Radius, atlas.UnitsPerMeter, lead) : null);
+        }
+        else
+        {
+            _walk = new(game);
+            _walk.Reset(first.Teleport, departure: first, requireTeleport: true);
+        }
+        run.Stage(run.Live with { ActiveLine = stop.Id, Status = "dailyChests.transit", GoalIndex = _index,
+            Target = first.Position, Pose = _hint, Prediction = null, Rejoin = null },
+            $"direct id={stop.Id} link={_leg.Connected} retry={_retry} from={first.Position} via={_leg.Route.Points.Length}");
+    }
+
+    public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (_record is { } save)
+        {
+            if (!save.IsCompleted) return StepResult.Continue;
+            _record = null;
+            await save.ConfigureAwait(false);
+            Recorded?.Invoke(tour.History);
+        }
+        if (_index >= Count)
+        {
+            run.Submit(DailyChestsActivity.Spec, OutputField.Skipped, _missed);
+            return _missed == 0 ? StepResult.Done : _missed == Count ? StepResult.Unavailable : StepResult.Partial;
+        }
+        if (!tour.Current) { run.Release(); return run.Unavailable("community.expired"); }
+        var stop = stops[_index];
+        if (_shift is { } pending && run.NowMs >= pending.Until)
+            return EndShift(run, "timeout", null);
+        if (RouteBoundary) Depart(run, stop);
+        if (run.NowMs >= _deadline)
+            return _onSite ? Complete(run, new(ChestOutcomeStatus.Review, RecoveryHint.NearPointMounted,
+                "direct_timeout") { Detected = _presses > _blindAttempts }, null) : Blocked(run, "direct_travel_timeout");
+        if (!_onSite && _travel != null)
+        {
+            if (_wp > 0 && frame != null && game.IsCurrent(frame) &&
+                _transitBoss.Observe(frame.CaptureId, frame.Sequence,
+                    ChestPerceptionEngine.DetectBossHpBar(frame, vision.BossBar).Hit, vision.BossBar))
+                return Complete(run, BossEscapeGuard.Escape(0).Outcome!, null);
+            var points = _leg.Route.Points;
+            if (!_assigned)
+            {
+                _travel.Target(_wp, _hint, _wp > 0, _wp == points.Length - 1);
+                _assigned = true;
+                run.Update(run.Live with { Target = points[_wp].Position });
+            }
+            var arrival = await _travel.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
+            cancel.ThrowIfCancellationRequested();
+            if (game.BlockedReason is { } problem) return run.Unavailable(problem);
+            if (arrival == Arrival.Approaching) return StepResult.Continue;
+            if (arrival == Arrival.Review) return StepResult.Review;
+            if (arrival != Arrival.Confirmed)
+            {
+                if (_wp == points.Length - 1 && run.FailureReason == "nav.flightLost" &&
+                    run.Live.Spatial is { Flying: false } fix && fix.CapturedMs == frame?.CapturedMs &&
+                    atlas.DistanceMeters(fix.Position, stop.At) <= 3.2) return Arrive(run, fix.Position);
+                return Blocked(run, run.FailureReason);
+            }
+            _hint = run.Live.Pose;
+            _assigned = false;
+            if (++_wp < points.Length) return StepResult.Continue;
+            _approachConfirmed = true;
+            return Arrive(run, _hint ?? points[^1].Position);
+        }
+        if (frame == null) return StepResult.Continue;
+        if (_onSite && _measuringAt is long started && _travel is TimedFlight flight)
+        {
+            if (await flight.ReadHandoffHeight(frame, run, cancel).ConfigureAwait(false))
+            {
+                _measureMs = run.NowMs - started;
+                _measuringAt = null;
+                _samplePending = true;
+                _fixes.Clear();
+                _course.Reset(false);
+                _stablePosition = false;
+            }
+            if (game.BlockedReason is { } problem) return run.Unavailable(problem);
+            return StepResult.Continue;
+        }
+        bridge.Clear();
+        var scene = await game.ObserveAsync(frame, run, cancel, position: _walkReady == 0 ? _walk : null).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        if (game.BlockedReason is { } blocked) return run.Unavailable(blocked);
+        if (scene == null) bridge.TryConsume(frame, out scene);
+        if (scene == null || scene.FrameId != frame.Sequence || !game.IsCurrent(frame)) return StepResult.Continue;
+        if (_shift != null) return ShiftLaunch(frame, scene, run, cancel);
+        if (!_onSite) return Walk(frame, scene, run, cancel);
+        var result = await Interact(frame, scene, run, cancel).ConfigureAwait(false);
+        run.Status(result.StatusKey);
+        if (!result.Finished) return StepResult.Continue;
+        return Complete(run, result.Outcome!, scene);
+    }
+
+    private StepResult Walk(Frame frame, Scene scene, RunContext run, CancellationToken token)
+    {
+        var walk = stops[_index].Walk!;
+        if (_walkReady == 0)
+        {
+            var state = _walk!.Observe(frame, scene, run, token);
+            if (state == LocationState.Unavailable) return Blocked(run, "nav.unavailable");
+            if (state == LocationState.Measured) _walkReady = run.NowMs + walk.SettleAfterTeleportMs;
+            return StepResult.Continue;
+        }
+        if (frame.CapturedMs < _walkReady || scene.Page != "ap.world" || scene.Overlay != null) return StepResult.Continue;
+        if (scene.Flying || scene.Mounted)
+        {
+            if (++_walkDrops > 2) return Blocked(run, "direct_dismount_failed");
+            run.Send(new(InputKind.Tap, options.DismountKey, options.TapMs));
+            _walkReady = run.NowMs + 1600;
+        }
+        else if (_walkIndex < walk.Steps.Length)
+        {
+            var step = walk.Steps[_walkIndex++];
+            run.Send(new(InputKind.Hold, game.Settings.Bindings[step.Binding], step.DurationMs));
+            _walkReady = run.NowMs + step.DurationMs + (_walkIndex == walk.Steps.Length ? walk.FinalSettleMs : 100);
+        }
+        else return Arrive(run, stops[_index].Spec.ViewpointPosition);
+        return StepResult.Continue;
+    }
+
+    private StepResult Arrive(RunContext run, WorldPoint here)
+    {
+        run.Release();
+        game.Spatial.Attach(null);
+        bridge.SetHandoffActive(true);
+        Begin(stops[_index].Spec, here, run.NowMs);
+        _deadline = run.NowMs + 65000;
+        _failedPad = null;
+        _onSite = true;
+        _ready += 180;
+        return StepResult.Continue;
+    }
+
+    private StepResult Blocked(RunContext run, string reason)
+    {
+        run.Release();
+        if (_leg.Route.Points[0].Teleport is { } pad)
+        {
+            // A failed departure says nothing about the chest. Never advance through
+            // the remaining list by repeatedly teleporting to the same broken start.
+            if (_wp == 0 || _failedPad == pad)
+                return run.Unavailable(reason.Length == 0 ? "nav.unavailable" : reason,
+                    $"direct id={stops[_index].Id} halt=departure wp={_wp} pad={pad} expected={_leg.Route.Points[0].Position} measured={run.Live.Pose} radius={_leg.Route.Points[0].Radius}");
+            _failedPad = pad;
+        }
+        bool launch = _wp == 0 && reason is ("nav.launchFailed" or "nav.stillMounted");
+        var choices = tour.Routine?.Choices("blocked", _leg.Connected ? "connected" : "",
+            _retry || _shiftRetried ? "retried" : "", launch ? "launch" : "") ?? ["rescue"];
+        var action = "review";
+        foreach (var choice in choices)
+        {
+            if (choice != "reposition") { action = choice; break; }
+            if (launch && _leg.Connected && !_shiftRetried && !_retry && BeginShift(run, reason))
+                return StepResult.Continue;
+        }
+        if (action == "stop") return run.Unavailable(reason.Length == 0 ? "nav.unavailable" : reason);
+        if (!_retry && _leg.Connected && action == "rescue")
+        {
+            run.Log.Add("dailyChests.review", $"direct id={stops[_index].Id} rescue={reason}");
+            _retry = true;
+            Reset(run.NowMs);
+            return StepResult.Continue;
+        }
+        return Complete(run, new(ChestOutcomeStatus.Review, RecoveryHint.NearPointMounted,
+            reason.Length > 0 ? reason : "direct_blocked"), null);
+    }
+
+    private StepResult Complete(RunContext run, ChestOutcome outcome, Scene? scene)
+    {
+        run.Release();
+        // Departure positioning and deadlines cannot revoke a verified pickup.
+        if (_onSite && _earned is { } reward && !outcome.IsCollected)
+        {
+            outcome = ConfirmedReward(run.NowMs, reward);
+            scene = null;
+        }
+        var stop = stops[_index];
+        // One durable point at a time. No frame or run context crosses into the writer.
+        // A stop must still persist an already confirmed reward.
+        _record = Task.Run(() => tour.Record(stop, outcome));
+        run.Stage(outcome.IsCollected ? "dailyChests.result" : "dailyChests.review",
+            $"direct id={stop.Id} status={outcome.Status} reason={outcome.Reason}");
+        bridge.SetHandoffActive(false);
+        var ground = scene is { Flying: false } ? tour.Ground(stop, _position) : null;
+        bool clearLaunch = ground is { } h && tour.ClearLaunch(_position, h);
+        var next = tour.Routine?.Decide("after", outcome.IsCollected ? "confirmed" : "",
+            _fighting ? "battle" : "", outcome.Status == ChestOutcomeStatus.Empty ? "empty" : "",
+            outcome.Status == ChestOutcomeStatus.Review ? "review" : "");
+        var following = _index + 1 < Count ? stops[_index + 1] : null;
+        _canLink = following?.Leg.Connected == true && _stablePosition && next != "teleport" &&
+            scene != null && outcome.Reason != BossEscapeGuard.Reason &&
+            (!stop.ReverseEntry || clearLaunch || _approachConfirmed &&
+                atlas.DistanceMeters(_position, _leg.Route.Points[^1].Position) <= 2.5) &&
+            (ground.HasValue || scene.Flying && !_ground && _dismount == 0) &&
+            atlas.DistanceMeters(_position, stop.At) < (_fighting && clearLaunch ? 7 : 4) &&
+            (!_fighting || _combatFix && !scene.InCombat);
+        run.Log.Add("dailyChests.transit", $"direct id={stop.Id} continue={_canLink} ground={ground:F2} combatFix={_combatFix} distance={atlas.DistanceMeters(_position, stop.At):F2} next={following?.Id} exit={stop.Spec.ExitPolicy}");
+        _knownZ = ground ?? _z;
+        _airborne = scene?.Flying == true;
+        _hint = _canLink ? _position : null;
+        _walk = null;
+        _travel = null;
+        _onSite = _retry = false;
+        _shiftRetried = _shiftMoved = false;
+        _index++;
+        if (_canLink && next == "clearLaunch" && scene is { InCombat: false } &&
+            (!_airborne || stop.Exit == null && !tour.ClearLaunch(_position, stop.Spec.ChestPosition.Z)))
+            BeginShift(run, null);
+        if (outcome.Status == ChestOutcomeStatus.Review) _missed++;
+        run.Update(run.Live with { GoalIndex = _index, Target = null, ActiveLine = "",
+            CompletedActions = run.Live.CompletedActions + (outcome.IsCollected ? 1 : 0) });
+        return StepResult.Continue;
+    }
+}

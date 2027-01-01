@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/Core.csproj"/>
+    <ProjectReference Include="../Community/ChestHost/ChestHost.csproj"/>
     <ProjectReference Include="../Windows/Windows.csproj"/>
     <ProjectReference Include="../Games/AzurPromilia/AzurPromilia.csproj"/>
     <ProjectReference Include="../Plugins/Patrol/Patrol.csproj"/>

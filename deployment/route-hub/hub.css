@@ -1274,3 +1274,9 @@ footer input {
 .community-review input { min-width:0; flex:1 }
 .review-columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr)); gap:12px; margin:12px 0 }
 .review-columns pre { background:var(--muted); padding:12px; white-space:pre-wrap; max-height:360px; overflow:auto }
+.catalog-item { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px; overflow-wrap:anywhere }
+.catalog-item + .catalog-item { border-top:1px solid var(--line) }
+.catalog-item p { margin:6px 0 }
+.catalog-item a { flex:none; text-decoration:none }
+.bar.pack-bar { height:auto; min-height:68px; flex-wrap:wrap; padding-block:10px }
+.pack-bar .segments { max-width:100%; overflow-x:auto }

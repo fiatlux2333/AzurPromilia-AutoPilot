@@ -15,7 +15,7 @@
 ```powershell
 node deployment/route-hub/build.cjs
 Set-Location deployment/route-hub
-tar -cf candidate.tar Dockerfile next_main.py next_hub.py next_validation.py community_pack.py community_hub.py notify_gateway.py site/hub.js site/hub.css site/index.html
+tar -cf candidate.tar Dockerfile next_main.py next_hub.py next_validation.py community_pack.py community_api.py plugin.schema.json community_hub.py notify_gateway.py site/hub.js site/hub.css site/index.html
 ```
 
 将归档解到独立构建目录。在服务器上复用已发布的 site/felis.webp 和 site/sprout-valley.webp，或用 Pillow 将旧服务的 basemaps/felis.jpg、basemaps/sprout_valley.jpg 缩至最长边 2048，按质量 82 转为对应 WebP。构建上下文只包含上述文件。基础镜像需要包含 v92 的 app 和 static，固定在已验证的 v92 标签。不要把生产环境变量、用户数据或本机线路放进上下文。
@@ -26,7 +26,7 @@ docker run -d --name apap-next-check -p 127.0.0.1:18091:8080 --tmpfs /data:rw,si
   -e DATA_DIR=/data -e SESSION_SECRET="$(openssl rand -hex 32)" apap-route-hub:next-candidate
 ```
 
-将本机 IPv6 回环端口 19091 转发到服务器 127.0.0.1 的 18091。确认目标为上述全新、使用 tmpfs 的一次性测试容器后，使用带 requests 的 Python 运行 smoke.py。脚本会注册临时账号和写入测试资源，禁止连接生产服务或生产数据卷。验证社区插件时，创建测试容器时另加 `-e APAP_COMMUNITY_PREVIEW=1` 并留空 `APAP_PLUGIN_AUTHORS`，用来验证普通账号没有投稿权限。完成后删除测试容器。
+将本机 IPv6 回环端口 19091 转发到服务器 127.0.0.1 的 18091。确认目标为上述全新、使用 tmpfs 的一次性测试容器后，使用带 requests 的 Python 运行 smoke.py。脚本会注册临时账号和写入测试资源，禁止连接生产服务或生产数据卷。验证社区插件时，创建测试容器时另加 `-e APAP_COMMUNITY_PREVIEW=1` 和 `-e 'APAP_PLUGIN_AUTHORS=*'`，验证登录投稿、匿名读取和管理员审核。完成后删除测试容器。
 
 ## 发布与回滚
 
@@ -37,23 +37,23 @@ docker run -d --name apap-next-check -p 127.0.0.1:18091:8080 --tmpfs /data:rw,si
 
 ## 客户端边界
 
-独立 WebView 只接收指定页面发出的 ready、choose 和 import 消息。用户先在客户端选择本机线路，再确认公开发布。下载线路会在本地重新校验并保存为副本。插件页支持管理员发布 NEXT 声明式 ZIP，用户下载后在「创意工坊 → 已安装」中手动导入。
+独立 WebView 只接收指定页面发出的 ready、choose、import 和 plugins 消息。plugins 只打开客户端社区插件页，无参数，不触发安装。用户先在客户端选择本机线路，再确认公开发布。下载线路会在本地重新校验并保存为副本。旧数据包仍在「创意工坊 → 已安装」导入。社区插件走单独的审核入口，在新版 NEXT 的「创意工坊 → 插件 → 社区插件 · 安装和更新」选择版本，核对权限后启用。普通浏览器提供 ZIP 下载，可在「插件管理」导入。
 
-## 社区插件受邀预览
+## 社区插件投稿与审核
 
-该模块默认关闭，关闭时不挂载新接口，也不初始化社区表。启用 `APAP_COMMUNITY_PREVIEW=1` 后，插件目录公开可读。未设置 `APAP_PLUGIN_AUTHORS` 时只有管理员可以投稿和审核。需要邀请作者时，填写用逗号分隔的现有数字用户 ID，逗号两侧不加空格。受邀作者可以投稿，审核仍限管理员。配置改变后需重建工坊服务。
+该模块默认关闭，关闭时不挂载新接口，也不初始化社区表。启用 `APAP_COMMUNITY_PREVIEW=1` 后，插件目录公开可读。设置 `APAP_PLUGIN_AUTHORS=*` 允许所有已登录用户投稿。也可以填写逗号分隔的账号 ID 限定投稿人，留空时仅管理员可投稿。审核始终只允许管理员操作。新版本通过前，已上架版本仍可下载。配置改变后需重建工坊服务。
 
 1. 先运行 `py -3.13 deployment/route-hub/check_community.py`。使用[独立作者工具](../../docs/workshop-plugin/README.md)生成非示例标识、真实最低版本的包。按上文构建页面和隔离容器。
 2. 登录后在工坊的「插件」中打开「插件投稿」或「插件审核」。提交走独立的 `POST /api/next/plugins/submit`，沿用已有账号和请求头要求。首个有效投稿绑定作者。相同内容重复提交返回已有状态，每名作者最多同时待审十版。单个 ZIP 最大 512 KiB。
-3. 审核页按投稿时间倒序展示，每页 300 条，刷新回到首页。核对版本时，对照同一 ID 下除当前摘要外已批准的最高三段数字版本，范围与双版本目录一致。含 `workflow.add` 的巡航和领奖权限使用工作流文案，逐项确认加入方案。手动入口仍须每次另行确认。管理员通过、拒绝、撤回或封禁指定摘要。拒绝、撤回和封禁须填写原因。所有动作保留账号与时间。拒绝后使用新版本重新投稿。
+3. 审核页先显示待审版本，同组按投稿时间倒序展示，每页 300 条，刷新回到首页。核对版本时，对照同一 ID 下除当前摘要外已批准的最高三段数字版本，范围与双版本目录一致。含 `workflow.add` 的巡航和领奖权限使用工作流文案，逐项确认加入方案。手动入口仍须每次另行确认。管理员通过、拒绝、撤回或封禁指定摘要。拒绝、撤回和封禁须填写原因。所有动作保留账号与时间。拒绝后使用新版本重新投稿。
 4. `GET /api/next/plugins/catalog` 默认返回每个标识最高的已批准 v1 包和完整封禁列表。仅已批准版本可通过 `download/{sha256}` 下载。撤回会回落到其余已批准版本，封禁额外通知刷新目录的客户端停用。网页没有向桌面派发游戏命令的权限。
 5. `resources.db` 的 community_authors、community_versions、community_reviews 三张独立表按原备份流程保存。预览包随版本一同保存在数据库内，旧表和旧文件不变。关闭预览可撤掉新接口，请先考虑已安装用户获取封禁清单的需要。
 
 ## 社区插件 v2 升级与回退
 
 - v2 指 `plugin.json` 的 `schemaVersion`，与清单版本、插件发行版本和 `minHost` 分开。旧记录的 `meta` 缺少该字段时按 v1 读取，无需迁表或重打包。新投稿从服务端校验结果写入该字段。
-- 仅 `GET /api/next/plugins/catalog?schema=2` 同时接受 v1、v2，返回项带 `schemaVersion`。其余请求保持原字段和 v1 范围。先过滤再按同一 ID 的三段数字版本取最高版。仅有 v2 的 ID 不出现在旧目录。两种目录都保留所有封禁摘要。代理须透传查询串并遵守 `no-store`。
-- 新客户端访问只支持 v1 的旧服务时，服务会忽略参数，缺少版本字段按 v1 处理。旧客户端内嵌网页也会加载服务端的投稿页，受邀账号能提交 v2 不代表本机能安装。管理员的「发布插件包」走普通 `/api/next/packs`，社区包请走「插件投稿」或「插件审核」中的「提交新版本」。下载按已批准摘要授权，目录筛选不限制直接下载。
+- 目录参数 schema=2 同时接受 v1、v2。再加 workspace=chestRoute 时返回通过审核的手动宝箱工作区。省略 schema 时只返回 v1。先过滤再按同一 ID 的三段数字版本取最高版。仅有 v2 的 ID 不出现在旧目录。两种目录都保留所有封禁摘要。代理须透传查询串并遵守 `no-store`。
+- 新客户端访问只支持 v1 的旧服务时，服务会忽略参数，缺少版本字段按 v1 处理。旧客户端内嵌网页也会加载服务端的投稿页，登录账号能提交 v2 不代表本机能安装。管理员的「发布数据包」走普通 `/api/next/packs`，社区包请走「插件投稿」或「插件审核」中的「提交新版本」。下载按已批准摘要授权，目录筛选不限制直接下载。
 
 ### 部署顺序
 

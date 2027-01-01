@@ -70,6 +70,8 @@ export default function CommunityReview({ api, admin, run, busy, close }) {
         <input type="file" hidden accept=".zip" disabled={busy} onChange={submit}/></label>}
     </div>
     <div className="panel adminbox community-review">
+      <p>{admin ? '待审核的版本排在前面。先核对投稿账号、权限和版本内容，再决定是否上架。' :
+        '提交插件 ZIP 后等待管理员审核。每个版本单独审核，新版本通过前，已上架版本仍可下载。'}</p>
       {(queue.page > 1 || queue.hasMore) && <div className="h-stack">
         <button className="button compact" disabled={busy || queue.page === 1}
           onClick={() => run(() => refresh(queue.page - 1))}>{labelsByKey['wf.prevPage']}</button>
@@ -77,10 +79,10 @@ export default function CommunityReview({ api, admin, run, busy, close }) {
         <button className="button compact" disabled={busy || !queue.hasMore}
           onClick={() => run(() => refresh(queue.page + 1))}>{labelsByKey['wf.nextPage']}</button>
       </div>}
-      {error || (!queue.items.length && <p>暂无投稿。通过审核的版本可在客户端插件管理页刷新目录后安装。</p>)}
+      {error || (!queue.items.length && <p>暂无投稿。通过审核的版本可在新版 NEXT 的创意工坊中安装和更新。</p>)}
       {queue.items.map(item => <section key={item.digest}>
         <div className="caption"><strong>{item.title} · {item.version}</strong> · schema v{item.schemaVersion ?? 1} · {status[item.state]}</div>
-        <p>{item.id} · 投稿账号 #{item.owner} · 最低版本 {item.minHost} · {permissions(item.capabilities)}</p>
+        <p>{item.id} · 投稿账号 {item.ownerName} #{item.owner} · 包内署名 {item.author} · 最低版本 {item.minHost} · {permissions(item.capabilities)}</p>
         <p>{item.description}</p>
         <small>{item.digest}</small>
         {item.reason && <p>审核意见 · {item.reason}</p>}

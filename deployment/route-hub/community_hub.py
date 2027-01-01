@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.auth import require_admin, require_user
 from app.community_pack import LIMIT, digest, read_plugin
-from app.next_hub import store, plugin_author
+from app.next_hub import names, store, plugin_author
 
 router = APIRouter(prefix="/api/next/plugins")
 
@@ -33,7 +33,7 @@ def audit(db, sha, uid, state, reason=""):
 @router.post("/submit")
 def submit(file: UploadFile, user=Depends(require_user)):
     if not plugin_author(user):
-        raise HTTPException(403, "社区插件目前仅限受邀作者投稿")
+        raise HTTPException(403, "当前账号没有社区插件投稿权限")
     data = file.file.read(LIMIT + 1)
     try:
         m, p, manifest = read_plugin(data)
@@ -43,6 +43,8 @@ def submit(file: UploadFile, user=Depends(require_user)):
     uid = user["id"]
     item = {name: m[name] for name in ("id", "version", "title", "author", "description", "minHost")}
     item.update(digest=sha, manifestDigest=manifest, schemaVersion=p["schemaVersion"], capabilities=p["capabilities"])
+    if "workspace" in p:
+        item["workspace"] = p["workspace"]
     with store() as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("INSERT OR IGNORE INTO community_authors VALUES (?,?)", (key, uid))
@@ -69,10 +71,11 @@ def submissions(user=Depends(require_user), page: Annotated[int, Query(ge=1, le=
     size = 300
     with store() as db:
         rows = db.execute("""SELECT meta,state,owner,submitted,reason FROM community_versions v
-            JOIN community_authors USING(id) WHERE owner=? OR ? ORDER BY v.rowid DESC LIMIT ? OFFSET ?""",
+            JOIN community_authors USING(id) WHERE owner=? OR ? ORDER BY (state='pending') DESC, v.rowid DESC LIMIT ? OFFSET ?""",
             (user["id"], bool(user["is_admin"]), size + 1, (page - 1) * size)).fetchall()
+    authors = names(row["owner"] for row in rows[:size])
     return {"canSubmit": plugin_author(user), "hasMore": len(rows) > size, "items": [
-        dict(json.loads(row["meta"]), state=row["state"], owner=row["owner"],
+        dict(json.loads(row["meta"]), state=row["state"], owner=row["owner"], ownerName=authors.get(row["owner"]),
              reason=row["reason"], submitted=row["submitted"]) for row in rows[:size]]}
 
 
@@ -123,7 +126,7 @@ def review(sha: str, body: Review, user=Depends(require_admin)):
 
 
 @router.get("/catalog")
-def catalog(schema: str = "1"):
+def catalog(schema: str = "1", workspace: str = ""):
     packages, blocked = {}, []
     with store() as db:
         for row in db.execute("SELECT id,version,digest,meta,state FROM community_versions WHERE state IN ('approved','blocked')"):
@@ -132,6 +135,8 @@ def catalog(schema: str = "1"):
                 blocked.append({k: row[k] for k in ("id", "version", "digest")})
                 continue
             item = json.loads(row["meta"])
+            if "workspace" in item and (schema != "2" or workspace != item["workspace"]):
+                continue
             # Rows submitted before schema negotiation were validated as v1.
             version = item.get("schemaVersion", 1)
             if type(version) is not int or version not in (1, 2) or (version == 2 and schema != "2"):

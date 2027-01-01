@@ -12,9 +12,9 @@ import { AtlasSwitcher, MapControls } from './MapControls'
 import { TeleportSites } from './KiboCatalog'
 import { useMapLayers } from './useMapLayers'
 
-export function useTaskMap(atlas: Atlas | undefined, page: 'egg' | 'chest') {
-  const prefs = useMapLayers(page)
-  const view = useAtlasMap(atlas, prefs.layers.image, page)
+export function useTaskMap(atlas: Atlas | undefined, page: 'egg' | 'chest', storageKey: string = page) {
+  const prefs = useMapLayers(page, storageKey)
+  const view = useAtlasMap(atlas, prefs.layers.image, storageKey)
   const [menu, setMenu] = useState<'atlas' | 'layers' | ExploreMenu>()
   const { inspect } = useWorkspace()
   const { card, close, events } = usePointCard(view.map, discovery => inspect({ discovery }), () => {

@@ -85,12 +85,14 @@ print('route categories OK')
 if call(g, root).get('community'):
     from pathlib import Path
     from community_pack import build, docs
-    assert not call(g, root)['canSubmitPlugin'] and not call(u, root)['canSubmitPlugin']
+    assert not call(g, root)['canSubmitPlugin'] and call(u, root)['canSubmitPlugin']
+    other = client()
+    call(other, 'auth/register', 'POST', json=dict(username='other', password=secrets.token_hex(14)))
     assert call(a, root)['canSubmitPlugin']
     prefix = 'next/plugins/'
     assert call(g, prefix + 'catalog') == {'packages': [], 'blocked': []}
     call(g, prefix + 'submissions', code=401)
-    assert not call(u, prefix + 'submissions')['canSubmit']
+    assert call(u, prefix + 'submissions')['canSubmit']
     # Use an isolated package identifier with an actual minimum host, not the local-only template.
     import tempfile, shutil
     with tempfile.TemporaryDirectory() as temp:
@@ -102,8 +104,14 @@ if call(g, root).get('community'):
         manifest.write_text(json.dumps(body), encoding='utf8')
         package = build(folder)
     files = {'file': ('rewards.zip', package)}
-    call(u, prefix + 'submit', 'POST', 403, files=files)
-    submitted = call(a, prefix + 'submit', 'POST', files=files)
+    call(g, prefix + 'submit', 'POST', 401, files=files)
+    submitted = call(u, prefix + 'submit', 'POST', files=files)
+    call(other, prefix + 'submit', 'POST', 403, files=files)
+    assert call(other, prefix + 'submissions')['items'] == []
+    mine, = call(u, prefix + 'submissions')['items']
+    assert mine['state'] == 'pending' and mine['ownerName']
+    assert not call(g, prefix + 'catalog')['packages']
+    call(u, prefix + 'inspect/' + submitted['digest'], code=403)
     sha = submitted['digest']
     assert sha == hashlib.sha256(package).hexdigest() and submitted['state'] == 'pending'
     assert call(a, prefix + 'inspect/' + sha)['current']['manifest']['id'] == 'smoke.rewards'
@@ -117,4 +125,28 @@ if call(g, root).get('community'):
     call(a, prefix + 'review/' + sha, 'POST', json={'state': 'blocked', 'reason': 'smoke'})
     assert call(g, prefix + 'catalog')['blocked'][0]['digest'] == sha
     call(g, prefix + 'download/' + sha, code=404)
-    print('plugin admin, submission, approval, download, withdrawal and block OK')
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp) / 'route'
+        shutil.copytree(docs() / 'chest-direct', folder)
+        manifest = folder / 'manifest.json'
+        body = json.loads(manifest.read_bytes())
+        for version in ('1.0.9', '1.0.10'):
+            body.update(id='smoke.route', minHost='0.1.0', version=version)
+            manifest.write_text(json.dumps(body), encoding='utf8')
+            package = build(folder)
+            sha = call(u, prefix + 'submit', 'POST', files={'file': ('route.zip', package)})['digest']
+            key = prefix + 'catalog?schema=2&workspace=chestRoute'
+            old = call(g, key)['packages']
+            assert [p['version'] for p in old] == ([] if version == '1.0.9' else ['1.0.9'])
+            call(g, prefix + 'download/' + sha, code=404)
+            call(u, prefix + 'review/' + sha, 'POST', 403, json={'state': 'approved'})
+            call(a, prefix + 'review/' + sha, 'POST', json={'state': 'approved'})
+            for query in ('', '?schema=2', '?workspace=chestRoute'):
+                assert not call(g, prefix + 'catalog' + query)['packages']
+            current, = call(g, key)['packages']
+            assert current['workspace'] == 'chestRoute' and current['version'] == version and current['digest'] == sha
+            assert g.get(base + '/api/' + prefix + 'download/' + sha, timeout=15).content == package
+        call(a, prefix + 'review/' + sha, 'POST', json={'state': 'blocked', 'reason': 'smoke'})
+        assert call(g, key)['packages'][0]['version'] == '1.0.9'
+        assert len(call(g, prefix + 'catalog')['blocked']) == 2
+    print('plugin public authors, admin-only review, previous version while pending, submission, approval, download, withdrawal and block OK')

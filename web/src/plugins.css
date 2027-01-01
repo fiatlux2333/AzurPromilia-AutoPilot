@@ -59,3 +59,8 @@
 .community-scenes strong { color:var(--green-text) }
 .community-trace { margin:0; padding-inline-start:22px; line-height:1.7 }
 .community-output[data-status=partial] strong { color:var(--ink) }
+.community-versions { padding-top:10px; border-top:1px solid var(--line); overflow-wrap:anywhere }
+.community-versions summary { color:var(--green-text); cursor:pointer; font-size:13px }
+.community-versions > div { padding-top:12px; gap:6px }
+.community-versions .caption { gap:8px; flex-wrap:wrap }
+.community-versions small { color:var(--sub) }

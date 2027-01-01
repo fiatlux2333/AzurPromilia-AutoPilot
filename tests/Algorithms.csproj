@@ -1,9 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../src/Games/AzurPromilia/RouteRoutine.cs" Link="RouteRoutine.cs"/>
     <Compile Include="../src/Games/AzurPromilia/CommunityProgram.cs" Link="CommunityProgram.cs"/>
     <Compile Include="../src/Games/AzurPromilia/CommunityDashboard.cs" Link="CommunityDashboard.cs"/>
     <Compile Include="../src/Games/AzurPromilia/CommunityLayerUpdate.cs" Link="CommunityLayerUpdate.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/ApproachWindow.cs" Link="ApproachWindow.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/ChestRequest.cs" Link="ChestRequest.cs"/>
     <EmbeddedResource Include="../docs/workshop-plugin/material-plan/plugin.json" LogicalName="community.material-plan"/>
     <EmbeddedResource Include="../docs/workshop-plugin/calculations.json" LogicalName="community.calculations"/>
     <EmbeddedResource Include="../docs/workshop-plugin/action-cases.json" LogicalName="community.action-cases"/>
@@ -18,6 +21,7 @@
     <EmbeddedResource Include="../docs/workshop-plugin/map-check/plugin.json" LogicalName="community.map-check"/>
     <EmbeddedResource Include="../docs/workshop-plugin/nav-cases.json" LogicalName="community.nav-cases"/>
     <EmbeddedResource Include="../docs/workshop-plugin/patrol-request/plugin.json" LogicalName="community.patrol-request"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/chest-direct/plugin.json" LogicalName="community.chest-direct"/>
     <EmbeddedResource Include="../docs/workshop-plugin/patrol-cases.json" LogicalName="community.patrol-cases"/>
     <EmbeddedResource Include="../docs/workshop-plugin/goto-check/plugin.json" LogicalName="community.goto-check"/>
     <EmbeddedResource Include="../docs/workshop-plugin/patrol-followup/plugin.json" LogicalName="community.patrol-followup"/>

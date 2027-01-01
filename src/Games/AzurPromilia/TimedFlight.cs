@@ -88,6 +88,7 @@ public sealed partial class TimedFlight : IRouteTravel
         // Only a cold checkpoint has no executed actions to replay. A skipped point adds no lift.
         if (_target == null && index > 0)
             _height.Restore(_height.Origin, Altitude.Planned(0, _route, index, false));
+        _return?.NewLeg();
         _index = index;
         _localStop = localStop != null;
         var point = localStop ?? _route.Points[index];
@@ -147,6 +148,7 @@ public sealed partial class TimedFlight : IRouteTravel
             waitingPin: _return?.Pin?.WaitingForHud(run.NowMs) == true,
             lookForInteraction: _atDestination && target.Kind == WaypointKind.Interact)
             .ConfigureAwait(false);
+        _return?.ObserveLift(frame, scene, _vertical.PulseAt, run);
         long observed = run.NowMs;
         if (_game.Discontinuity != _continuity)
         {
@@ -275,6 +277,8 @@ public sealed partial class TimedFlight : IRouteTravel
             }
         }
         if (_vertical.Settling(run.NowMs)) return Arrival.Approaching;
+        if (!_vertical.Pending && !_rotation.Settling(run.NowMs) &&
+            _return?.VerifyLift(here, scene, EstimatedZ, run) == true) return Arrival.Approaching;
         if (_finishAfterVertical) return Arrival.Confirmed;
         if (_arrived) return FinishFlight(target, run);
 
@@ -325,7 +329,8 @@ public sealed partial class TimedFlight : IRouteTravel
         }
         _movement.FlightZ = !_vertical.Pending && _movement.LastClimb == null ? EstimatedZ : null;
         _movement.AllowClimb = _movement.FlightZ.HasValue && _game.Settings.CalibrateFlight &&
-            _game.Pin != null && !_return!.Retained && !scene.InCombat;
+            _game.Pin != null && _return is { Retained: false } && _game.Foreground &&
+            _game.Locator != null && !scene.InCombat;
         bool through = _canContinue && !movingHold;
         // A plugin may take over precise XY alignment after the ordinary brake and rest checks.
         // Only this measurement can qualify. Keep the planned point, steering and lift unchanged.

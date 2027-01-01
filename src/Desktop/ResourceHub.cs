@@ -151,7 +151,13 @@ internal sealed partial class Shell
                         _hubReady = true;
                         core.PostWebMessageAsJson(_hubTheme!);
                     }
-                    else if (!_hubReady || !view.IsVisible || type.GetString() is not ("choose" or "import")) return;
+                    else if (!_hubReady || !view.IsVisible) return;
+                    else if (type.GetString() == "plugins")
+                    {
+                        HubEvent(new { type = "plugins" });
+                        return;
+                    }
+                    else if (type.GetString() is not ("choose" or "import")) return;
                     HubEvent(msg);
                 }
                 catch (JsonException) { }

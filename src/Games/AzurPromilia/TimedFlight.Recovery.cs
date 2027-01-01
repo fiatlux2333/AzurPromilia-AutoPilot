@@ -21,7 +21,41 @@ public sealed partial class TimedFlight
     }
 
     private double RemainingLift => _vertical.RemainingMeters;
-    private double? EstimatedZ => _height.Z;
+    public double? EstimatedZ => _height.Z;
+
+    // A stopped route can lend its existing marker reader to the activity that
+    // owns the final approach. Never resume steering or start a return manoeuvre.
+    public bool HandoffLiftGap => _return?.LiftUnverified == true;
+
+    public void ObserveHandoffLift(Frame frame, Scene scene, long pulse, RunContext run) =>
+        _return?.ObserveLift(frame, scene, pulse, run);
+
+    public bool CheckHandoffHeight(WorldPoint here, double expected, Scene scene, RunContext run)
+    {
+        if (_return is not { LiftUnverified: true, Pin: null, Point: null, Retained: false } ||
+            !scene.Flying || scene.InCombat || scene.Overlay != null || scene.Hits.ContainsKey("danger") ||
+            scene.Hits.ContainsKey("transportCost") || !_game.Foreground || !_game.Settings.CalibrateFlight ||
+            _game.Locator == null || _game.Pin == null || _terrain?.Floor(here) is not double floor ||
+            Math.Abs(floor - expected) > 2 || !_terrain.PinCandidates(here, null, initial: true).Any()) return false;
+        _continuity = _game.Discontinuity;
+        return _return.Measure(here, run, expected, waitForClear: true, initial: true);
+    }
+
+    public async ValueTask<bool> ReadHandoffHeight(Frame frame, RunContext run, CancellationToken token)
+    {
+        if (_return?.Pin is not { } pin) return true;
+        var scene = await _game.ObserveAsync(frame, run, token, readingPin: pin.OnMap,
+            waitingPin: pin.WaitingForHud(run.NowMs)).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (_continuity != _game.Discontinuity || _game.BlockedReason != null || !_game.Foreground)
+            _return.Interrupt(run);
+        else if (scene != null)
+            await _return.ReadAltitude(frame, scene, run, token).ConfigureAwait(false);
+        return _return.Pin == null;
+    }
+
+    public double? TakeHandoffHeight(WorldPoint here, Scene scene, RunContext run) =>
+        _return?.TakeSample(here, scene, run);
 
     private async ValueTask<Arrival?> RecoverHeight(Frame frame, Scene scene, WorldPoint here,
         RunContext run, CancellationToken token)

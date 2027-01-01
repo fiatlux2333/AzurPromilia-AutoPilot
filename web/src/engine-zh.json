@@ -2,7 +2,7 @@
   "community.approvalLimit": "本服已授权 256 项任务，请先停用不再使用的插件。",
   "community.layerMismatch": "两个版本不满足仅更新图层数据的条件，当前版本保持启用。",
   "community.layerAtlas": "请检查图层对应的底图是否已安装、版本一致且坐标在范围内。当前版本保持启用。",
-  "community.offline": "社区插件目录尚未开放，仍可手动导入本地插件包。",
+  "community.offline": "暂时无法读取工坊。请打开创意工坊完成网页验证，从「插件 → 社区插件」安装或更新，也可导入本地 ZIP。",
   "community.schema": "社区插件格式无效或含有不支持的字段",
   "community.digest": "社区插件内容与清单或审核记录不一致",
   "community.permission": "插件声明的权限与所需能力不一致",
