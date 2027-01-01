@@ -7,8 +7,47 @@ internal static partial class Program
 {
     private static void BuildingScrollChecks()
     {
+        var grid = new BuildingGrid();
+        Check(grid.Resolve(318) == 0, "alignment alone cannot number an unlabelled list");
+        grid.Scroll(2400);
+        Check(grid.Resolve(318) == 1, "confirm the aligned top after scrolling up");
+        grid.Scroll(-120);
+        Check(grid.Resolve(318) == 1, "a missed scroll does not advance building numbers");
+        grid.Scroll(-240);
+        grid.Track(526);
+        grid.Track(426);
+        Check(grid.Resolve(354) == 5, "track the first row past the crop without NO labels");
+        grid.Scroll(-240);
+        grid.Track(270);
+        Check(grid.Resolve(494) == 9, "continue through a second fully covered view");
+        grid.Scroll(-960);
+        Check(grid.Resolve(426) == 0, "cached jumps need fresh row evidence");
+        grid.Anchor(29, 734);
+        grid.Scroll(-240);
+        grid.Track(326);
+        Check(grid.Resolve(426) == 25, "a returning bottom row never increments the counter");
+        grid.Scroll(-240);
+        Check(grid.Resolve(462) == 0, "reject an aliased move after dropped samples");
+        grid.Anchor(13, 400);
+        grid.Reset();
+        Check(grid.Resolve(400) == 0, "a session interruption invalidates the previous anchor");
+        for (int digit = 1; digit <= 9; digit++)
+            Check(MillView.RetryAmount("", new string((char)('0' + digit), 3), true) == digit, "recognize a repeated quantity glyph");
+        Check(new[] { "000", "6", "66", "686", "6666", "191919" }.All(s => MillView.RetryAmount("", s, true) == 0),
+            "ambiguous readings must block the duration fallback");
+        Check(MillView.RetryAmount("0", "", true) == 0 && MillView.RetryAmount("0", "666", true) == 0 &&
+            MillView.RetryAmount("9", "666", true) == 0 && MillView.RetryAmount("19", "18", false) == 0,
+            "zero and disagreement are not missing quantities");
+        Check(MillView.RetryAmount("", "", true) == null && MillView.RetryAmount("", "19", false) == 19,
+            "only a true miss leaves amount absent; a readable multi-digit amount stays usable");
+
         var survey = new HomeBuildings();
         var previous = new HomeIndex();
+        survey.Add("hatch.9", 4);
+        Check(survey.Retrace() && survey.Numbers("hatch").Length == 0 && !survey.Retrace() && !survey.Complete,
+            "only one unanchored retrace; never combine partial inventories");
+        Check(Enumerable.Range(0, 4).All(_ => survey.CanReturnToTop()) && !survey.CanReturnToTop(), "bound missing origin recovery");
+        survey.Clear();
         Check(survey.NewScanFrame(10) && !survey.NewScanFrame(10), "one observation per captured frame");
         survey.ObservePosition("row.1", 400, 6);
         survey.ObservePosition("row.1", 398, 6);

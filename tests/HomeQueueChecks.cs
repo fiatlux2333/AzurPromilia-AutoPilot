@@ -76,8 +76,35 @@ internal static partial class Program
             "deferring a granted order cannot delay a native visit to the same building");
     }
 
+    private static void ProductionEvidenceChecks()
+    {
+        var proof = new ProductionEvidence();
+        proof.Begin(10, 1, 2);
+        Check(!proof.Confirm(10, 12) && !proof.Confirm(11, 12) && !proof.Confirm(11, 12) && proof.Confirm(12, 12),
+            "MAX needs two distinct later readings of the same longer duration");
+        Check(!proof.Confirm(13, 12) && !proof.Confirm(14, 12), "duration evidence is consumed once");
+        proof.Begin(20, 1, 2);
+        Check(!proof.Confirm(21, 2) && !proof.Confirm(22, 2) && !proof.Confirm(23, 1) && !proof.Confirm(24, 1),
+            "unchanged MAX or shorter duration cannot replace quantity");
+        Check(!proof.Confirm(25, 12) && !proof.Confirm(26, 0) && !proof.Confirm(27, 12) && !proof.Confirm(28, 16),
+            "missing or changing duration interrupts confirmation");
+        Check(!proof.Confirm(29, 0) && !proof.Confirm(30, 12) && proof.Confirm(31, 12),
+            "after a missing timer two new matching observations may confirm the original MAX");
+        proof.Begin(32, 1, 2);
+        proof.Confirm(33, 16);
+        proof.Reset();
+        Check(!proof.Confirm(34, 16) && !proof.Confirm(35, 16), "reset drops the old selection and duration");
+        proof.Begin(31, 0, 2);
+        Check(!proof.Confirm(32, 12) && !proof.Confirm(33, 12), "missing initial amount cannot arm MAX");
+        proof.Begin(34, 1, 0);
+        Check(!proof.Confirm(35, 12) && !proof.Confirm(36, 12), "missing initial duration cannot arm MAX");
+        proof.Begin(40, 1, 2);
+        Check(!proof.Confirm(41, 12) && !proof.Confirm(39, 12) && !proof.Confirm(42, 12), "frame rollback invalidates MAX");
+    }
+
     private static void HomeQueueChecks(DateTimeOffset now, Job job)
     {
+        ProductionEvidenceChecks();
         CommunityVisitChecks(now);
         Check(!SmeltPlan.Selected(["recipe17", "metal16", "produce"], 17, true) &&
             !SmeltPlan.Selected(["selectedRecipe17"], 17, true) && !SmeltPlan.Selected(["metal16", "metal17"], 17, true) &&

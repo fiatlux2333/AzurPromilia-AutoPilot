@@ -11,6 +11,18 @@ public sealed partial class HomeBuildings
     private int _scrolls;
     private string? _anchor;
     private int _anchorY, _stalled;
+    private int _topAttempts;
+    private bool _retraced;
+    internal bool CanReturnToTop() => ++_topAttempts <= 4;
+
+    internal bool Retrace()
+    {
+        bool retry = !_retraced;
+        Clear();
+        _retraced = true;
+        return retry;
+    }
+
     private string? _bottom;
     private long _scanFrame = -1;
     internal bool NewScanFrame(long frame)
@@ -144,6 +156,8 @@ public sealed partial class HomeBuildings
         Complete = false;
         _scrolls = 0;
         _anchor = null;
+        _topAttempts = 0;
+        _retraced = false;
         _stalled = 0;
         _bottom = null;
         _scanFrame = -1;

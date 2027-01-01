@@ -6,7 +6,8 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>All scratch images and rule matches belong to this observation, not to a timer cache.</summary>
 internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText readText, Func<LineReader?>? model,
-    string ocrEngine, PageGraph? graph, MillLabels? millLabels = null, ArrowTemplates? arrowTemplates = null) : IDisposable
+    string ocrEngine, PageGraph? graph, MillLabels? millLabels = null, ArrowTemplates? arrowTemplates = null,
+    BuildingGrid? buildingGrid = null) : IDisposable
 {
     private static readonly string[] HeaderExtras = ["activeRegion"];
     private static readonly string[] RegionEntryExtras = ["teleportButton", "changeWorld", "details"];
