@@ -63,6 +63,8 @@ public sealed partial class DirectChests
         if (!pickup && !snap.InteractPromptVisible && frame.CapturedMs < _menuUntil) return Pending;
         bool prompt = pickup || snap.InteractPromptVisible && !other && row.Rows == 0;
         bool blind = _probe && !prompt && !_otherRows && _distance <= 2.65;
+        if (blind && tour.Routine?.DirectDescent == true && scene.Flying &&
+            !ChestRequest.ClearOfLid(_distance, false)) blind = false;
         if (blind && VerifyFacing && !_ground && (UseAxes || _fan != 3) && !FacingConfirmed) blind = false;
         _probe = false;
         if (!prompt && !blind) return null;

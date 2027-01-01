@@ -130,24 +130,40 @@ public sealed partial class ChestTour
         WorldPoint at, double estimatedZ)
     {
         var support = DropSupport(stop, at);
-        if (Ground(stop, at) is not double floor) return (0, 0, support);
         double z = stop.Spec.ChestPosition.Z;
-        // A ledge may have a real platform under the mount even though the
-        // outer walking footprint reaches over the edge. Stay on that layer.
-        bool shelf = support == LandingSupport.Ledge && Limit("landingMarginCm", 75) < 75 &&
-            !stop.Cave && stop.Walk == null && stop.Spec.AllowWalkDismount != false &&
-            Math.Abs(floor - z) <= .6 && AirTurnClear(stop, at) && HoverSurface(stop, at);
-        bool full = support == LandingSupport.Full && CanProbeBelow(stop, leg, at);
-        // Short pulses require a checked inner footprint. A covered entry must have
-        // its own verified floor, even when a higher walkable layer is present.
-        bool verified = full || shelf || support == LandingSupport.Inset && ClearLaunch(at, z) ||
-            support == LandingSupport.Canopy || support is LandingSupport.Full or LandingSupport.Inset &&
-            Override(stop.Spec)?.UnderCanopy == true && HoverSurface(stop, at);
-        if (!verified) return (0, 0, support);
-        double goal = Math.Max(z, floor) + Limit("hoverCm", 15) / 100d;
+        int depth = Limit("probeDepthCm", 150);
+        // A mounted probe is not a landing. Limit travel over a gap relative
+        // to the chest anchor, never to the lower terrain below a platform.
+        bool open = Routine?.DirectDescent == true && depth > 200 && !stop.Cave && stop.Walk == null &&
+            Override(stop.Spec)?.UnderCanopy != true && ClearLaunch(at, z);
+        int cap = support switch
+        {
+            LandingSupport.Full when open => 350,
+            LandingSupport.Inset when open => 250,
+            LandingSupport.Ledge or LandingSupport.Gap when open => 200,
+            LandingSupport.NoFloor when open && AirTurnClear(stop, at) => 100,
+            LandingSupport.Full when CanProbeBelow(stop, leg, at) => 200,
+            LandingSupport.Inset when ClearLaunch(at, z) => 100,
+            LandingSupport.Canopy => 100,
+            LandingSupport.Full or LandingSupport.Inset when Override(stop.Spec)?.UnderCanopy == true &&
+                HoverSurface(stop, at) => 100,
+            LandingSupport.Ledge when Limit("landingMarginCm", 75) < 75 &&
+                stop.Spec.AllowWalkDismount != false && Ground(stop, at) is double floor && Math.Abs(floor - z) <= .6 &&
+                AirTurnClear(stop, at) && HoverSurface(stop, at) => 60,
+            _ => 0
+        };
+        if (cap == 0) return (0, 0, support);
+        double goal = PickupZ(stop, at);
         var (planned, extra) = ChestRequest.MountedDescent(atlas.DistanceMeters(at, stop.At),
-            estimatedZ - goal, Limit("probeDepthCm", 150), full);
-        return (planned, shelf ? Math.Min(extra, .6) : extra, support);
+            estimatedZ - goal, depth, cap);
+        return (planned, extra, support);
+    }
+
+    public double PickupZ(ChestStop stop, WorldPoint at)
+    {
+        double z = stop.Spec.ChestPosition.Z;
+        return Routine?.DirectDescent == true && !stop.Cave && stop.Walk == null ? z :
+            Math.Max(z, Ground(stop, at) ?? z) + Limit("hoverCm", 15) / 100d;
     }
 
     public WorldPoint? NearbyDescent(ChestRequest request, ChestStop stop, ChestLeg leg, WorldPoint from)
@@ -447,13 +463,30 @@ public sealed partial class ChestTour
         foreach (var p in via.SkipLast(1))
             points.Add(new(p.X, p.Y, WaypointKind.Pass, Radius: 2, Travel: Travel.Air));
         points.Add(Hold(outer, height, height, false, null));
+        // Keep the surveyed horizontal entrance above obstacles. The last
+        // stationary descent always follows a separate, braked XY stop.
+        bool direct = Routine?.DirectDescent == true;
+        if (direct && low.Count == 0 && atlas.DistanceMeters(outer, end) <= 1.5)
+        {
+            points.Add(Hold(outer, height, floor, false, null));
+            return Leg(cp, points, origin, floor);
+        }
         double approach = low.Count == 0 ? floor + 2 : floor + cp.ViewpointAltitudeAboveChestMeters + (ov?.TransitLiftMeters ?? 0);
         points.Add(Hold(outer, height, approach, false, null));
         foreach (var p in low)
             points.Add(Hold(p, approach, approach, false, null));
-        if (approach != floor + 2) points.Add(Hold(low[^1], approach, floor + 2, false, null));
+        if (approach != floor + 2 && (!direct || atlas.DistanceMeters(points[^1].Position, end) > 1.5))
+        {
+            points.Add(Hold(low[^1], approach, floor + 2, false, null));
+            approach = floor + 2;
+        }
         if (atlas.DistanceMeters(points[^1].Position, end) > 1.5)
             points.Add(new(end.X, end.Y, WaypointKind.Stop, Radius: 1.6, Travel: Travel.Air));
+        if (direct)
+        {
+            points.Add(Hold(points[^1].Position, approach, floor, false, null));
+            return Leg(cp, points, origin, floor);
+        }
         return Leg(cp, points, origin, floor + 2);
     }
 

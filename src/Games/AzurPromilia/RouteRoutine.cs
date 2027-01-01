@@ -68,6 +68,9 @@ public sealed class RouteRoutine
     public int Get(string key, int fallback) => values.GetValueOrDefault(key, fallback);
     public JsonElement? Ui { get; }
     public JsonElement? Screen { get; }
+    public bool DirectFacing { get; }
+    public bool DirectDescent { get; }
+    public bool VerifyDeparture { get; }
     private readonly Dictionary<string, Rule[]>? flow;
     public string[] Controls { get; }
     public string[] Retry { get; }
@@ -104,6 +107,12 @@ public sealed class RouteRoutine
                 values.Add(item.Name, number);
             }
         }
+        DirectFacing = Get("turnBudgetMs", 0) > 0 &&
+            flow?.Values.Any(rows => rows.Any(row => row.Action == "orient")) == true;
+        // A direct approach without a hover step uses the item's absolute Z.
+        DirectDescent = DirectFacing && flow!["start"].Any(row => row.Action == "descend") &&
+            !flow["start"].Any(row => row.Action == "lower");
+        VerifyDeparture = DirectDescent && flow!.Values.Any(rows => rows.Any(row => row.Action == "measure"));
         CommunityArchive.Exact(routine, [.. keys]);
         if (hasUi)
         {

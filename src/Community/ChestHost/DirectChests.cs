@@ -109,7 +109,7 @@ public sealed partial class DirectChests : IActivity
         _landingTarget = _missingAt = null;
         _seekingSupport = _evading = _checkFacing = _turned = false;
         _facingFrom = null;
-        _rollSign = 0;
+        _turnSign = null;
         _tapSpeed = ArrowError = null;
         _padStalls = 0;
         _landingPulse = null;
@@ -147,7 +147,7 @@ public sealed partial class DirectChests : IActivity
             _lastBoxView = null;
             _boxOffset = null;
             _facingFrom = null;
-            _rollSign = 0;
+            _turnSign = null;
             _tapSpeed = ArrowError = null;
             _probe = false;
             _course.Reset(false);
@@ -175,9 +175,9 @@ public sealed partial class DirectChests : IActivity
             frame.Sequence > 0 && frame.Sequence <= _sequence) return Pending;
         _sequence = frame.Sequence;
         _stamp = frame.CapturedMs;
-        if (_rollSign != 0)
+        if (_turnSign is int sign)
         {
-            ContinueRoll(frame, scene, run, cancel);
+            ContinueTurn(frame, scene, run, cancel, sign);
             return Pending;
         }
         if (settling && _pressedAt == 0)
@@ -346,6 +346,12 @@ public sealed partial class DirectChests : IActivity
 
     private HandoffStepResult Approach(Scene scene, RunContext run)
     {
+        if (tour.Routine?.DirectDescent == true && !_ground && scene.Flying && !scene.InCombat &&
+            !_fighting && !_interacting && !ChestRequest.ClearOfLid(_distance, false))
+        {
+            if (scene.CameraDeg is not double view) return WaitForCamera(scene, run);
+            return OffsetFromLid(run, view, false) ? Pending : Review(run, "direct_over_lid");
+        }
         if (_seekLanding && !_ground)
         {
             var support = tour.DropSupport(stops[_index], _position);
@@ -460,7 +466,8 @@ public sealed partial class DirectChests : IActivity
                 case "orient" when VerifyFacing && scene.CameraDeg is double view:
                     result = OrientMount(scene, run, view, arrival: true);
                     break;
-                case "face" when Math.Abs(turn) > 9 && (!near || !UseAxes || _turns < 3):
+                case "face" when Math.Abs(turn) > 9 && (!near || !UseAxes || _turns < 3) &&
+                    (!near || tour.Routine?.DirectFacing != true || !FacingConfirmed):
                     result = Aim(run, scene, turn);
                     break;
                 case "move" when Math.Abs(turn) <= 10 && !near:
@@ -626,8 +633,8 @@ public sealed partial class DirectChests : IActivity
 
     private bool LowerToBox(RunContext run)
     {
-        double z = _spec.ChestPosition.Z;
-        return Adjust(run, Math.Max(z, tour.Ground(stops[_index], _position) ?? z) + tour.Limit("hoverCm", 15) / 100d);
+        double goal = tour.PickupZ(stops[_index], _position);
+        return (tour.Routine?.DirectDescent != true || _z > goal) && Adjust(run, goal);
     }
 
     private bool Reacquire(RunContext run)

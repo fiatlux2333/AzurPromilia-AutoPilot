@@ -251,6 +251,16 @@ internal static partial class Program
             RouteRoutine.Steps(rules, "scan", "probed", "flying").First() == ("descend", "start") &&
             RouteRoutine.Steps(rules, "scan", "probed", "flying", "other").Single().Action == "search",
             "state transitions and command priority from package");
+        var pointFirst = Read(direct.Replace("flying+near:lower", "flying+near:orient")).Routine!;
+        Check(!rules.DirectFacing && pointFirst.DirectFacing && !pointFirst.DirectDescent &&
+            RouteRoutine.Steps(pointFirst, "start", "flying", "near").First().Action == "orient",
+            "only flow orientation with a turn budget opts in to direct facing");
+        string directDrop = direct.Replace("flying+near:lower",
+            "flying+near:orient\",\"flying+near+!deepened:descend");
+        var dropRules = Read(directDrop).Routine!;
+        Check(dropRules.DirectDescent && !dropRules.VerifyDeparture &&
+            Read(directDrop.Replace("flying+probed+!other:descend@start",
+                "flying+heightGap:measure@start")).Routine!.VerifyDeparture, "departure verification requires measure");
         Check(rules.Decide("enemy", "newBar") == "fight" && !rules.UsesMimicModel &&
             Read(direct.Replace("\"ignore\"", "\"review\"")).Routine!.UsesMimicModel, "optional mimic model");
         Check(rules.Choices("hover", "box", "misaligned").SequenceEqual(["scan","finish"]) &&
@@ -450,14 +460,41 @@ internal static partial class Program
         Check(landingRequest.FinePulse(1.45, true, 10, 0) == 0 &&
             landingRequest.FinePulse(9.52, true, 10, 0) == 240 &&
             landingRequest.FinePulse(.3, true, 10, 0) < 0, "stop over supported offset and bound corrections");
-        Check(ChestRequest.MountedDescent(1.32, 1.85, 150, true) == (1.85, 1.5) &&
-            ChestRequest.MountedDescent(.87, -.05, 150, true) == (0, 1.5) &&
-            ChestRequest.MountedDescent(1.32, 0, 500, false) == (0, 1) &&
-            ChestRequest.MountedDescent(1.32, 0, 500, true) == (0, 2), "separate hover plan from extra descent");
-        Check(ChestRequest.MountedDescent(.79, 2, 150, true) == default &&
-            ChestRequest.MountedDescent(3.24, 0, 150, true) == default &&
-            ChestRequest.MountedDescent(1.32, double.NaN, 150, true) == default &&
-            ChestRequest.MountedDescent(1.32, 7.5, 150, true) == (7.5, .5), "protect lid, slope drift and vertical limit");
+        Check(ChestRequest.MountedDescent(1.32, 1.85, 150, 200) == (1.85, 1.5) &&
+            ChestRequest.MountedDescent(.87, -.05, 150, 200) == (0, 1.5) &&
+            ChestRequest.MountedDescent(1.32, 0, 500, 100) == (0, 1) &&
+            ChestRequest.MountedDescent(1.32, 0, 500, 200) == (0, 2), "separate hover plan from extra descent");
+        Check(ChestRequest.MountedDescent(.79, 2, 150, 200) == default &&
+            ChestRequest.MountedDescent(3.24, 0, 150, 200) == default &&
+            ChestRequest.MountedDescent(1.32, double.NaN, 150, 200) == default &&
+            ChestRequest.MountedDescent(1.32, 7.5, 150, 200) == (7.5, .5), "protect lid, slope drift and vertical limit");
+        Check(ChestRequest.MountedDescent(1.01, 2.55, 350, 250) == (2.55, 2.5) &&
+            ChestRequest.MountedDescent(1.85, 0, 350, 200) == (0, 2) &&
+            ChestRequest.MountedDescent(1.85, 0, 350, 100) == (0, 1) &&
+            ChestRequest.MountedDescent(1.75, 0, 350, 350) == (0, 3.5) &&
+            ChestRequest.MountedDescent(1.85, 0, 350, 0) == default, "terrain caps at the measured pickup distances");
+        Check(ApproachWindow.Keys(ApproachWindow.Eighth(202, 201.3)).SequenceEqual(["forward"]) &&
+            ApproachWindow.Keys(ApproachWindow.Eighth(68, 270.7)).SequenceEqual(["backward", "left"]) &&
+            ApproachWindow.Keys(ApproachWindow.Eighth(152, 101)).SequenceEqual(["forward", "left"]),
+            "102309, 102102 and 102101: target axis regardless of the initial arrow");
+        Check(!ChestRequest.ClearOfLid(.59, true) && !ChestRequest.ClearOfLid(1.01, true) &&
+            ChestRequest.ClearOfLid(1.45, true) && ChestRequest.ClearOfLid(1.01, false) &&
+            !ChestRequest.ClearOfLid(.85, false), "avoid the lid before and after a vertical hold");
+        Check(ApproachWindow.Keys(ChestRequest.OffsetAxis(new(0, 0), new(1.45, 0), new(0, 0), 0, 0, 1.45))
+            .SequenceEqual(["right"]) &&
+            ApproachWindow.Keys(ChestRequest.OffsetAxis(new(0, 0), new(1.45, 0), new(-.59, 0), .59, 90, 1.45))
+            .SequenceEqual(["backward"]) &&
+            ApproachWindow.Keys(ChestRequest.OffsetAxis(new(0, 0), new(1.45, 0), new(-3, 0), 3, 90, 1.45))
+            .SequenceEqual(["forward"]), "move outward on the current side, use the planned side at the centre");
+        Check(ApproachWindow.Keys(ChestRequest.AlternateAxis(0, 0, 172)).Single() == "left" &&
+            ApproachWindow.Keys(ChestRequest.AlternateAxis(0, 0, 188)).Single() == "right",
+            "a stalled turn tries the other side");
+        Check(ChestRequest.DepartureHeight(219.99, 219.84, null, true, true, true) == (219.84, "chest", false) &&
+            ChestRequest.DepartureHeight(219.99, 219.84, 219.8, false, true, false) == (219.8, "floor", false) &&
+            ChestRequest.DepartureHeight(219.99, 219.84, null, false, false, false) == (219.99, "estimate", false) &&
+            ChestRequest.DepartureHeight(219.99, 219.84, null, false, true, false).Verify &&
+            ChestRequest.DepartureHeight(219.99, 219.84, 219.8, false, false, true).Verify,
+            "verify unsupported descent and interrupted lift only, independent of pickup failures");
         var opposite = landingRequest.LandingStep(new(0, 0), new(0, -2), 1, p => p.Y > 1.34);
         Check(opposite is { } far && far.Y > 1.34 &&
             ChestRequest.LandingHop(new(0, 0), new(0, -2), far, 1).Y < 0, "orbit instead of crossing lid");

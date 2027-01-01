@@ -13,8 +13,10 @@ public sealed partial class DirectChests
     private double? _stalledView;
     private (int Fan, int Depth, bool Other, string Reason)? _lastSkip;
     private int _turnsHere, _lastFacingFan;
-    private bool _arrivalTurn, _unverifiedPress;
-    private int _facingMs, _noTurnProgress, _spaces, _rollSign;
+    private bool _unverifiedPress, _triedOtherSide;
+    private int _facingMs, _noTurnProgress, _spaces, _directDepth;
+    // null is a discrete tap, zero holds the target axis, +/-1 rolls to adjacent keys.
+    private int? _turnSign;
     private double _sweptDegrees;
     private double? _tapSpeed;
     private long _nextPromptRead, _promptAt;
@@ -61,13 +63,15 @@ public sealed partial class DirectChests
         _stalledView = null;
         _lastSkip = null;
         _turnsHere = 0;
-        _facingMs = _noTurnProgress = _spaces = _rollSign = 0;
+        _facingMs = _noTurnProgress = _spaces = 0;
+        _turnSign = null;
+        _directDepth = -1;
         _sweptDegrees = 0;
         _tapSpeed = ArrowError = _promptArrow = null;
         _returnMs = 0;
         _returned = false;
         _lastFacingFan = -1;
-        _arrivalTurn = _unverifiedPress = false;
+        _unverifiedPress = _triedOtherSide = false;
     }
 
     // While a short tap settles, read only the chest text and pickup rows.
@@ -89,20 +93,20 @@ public sealed partial class DirectChests
 
     // Only renew the current short hold from live feedback. No future keys
     // are queued, so loss of capture or a slow frame lets the hold expire.
-    private void ContinueRoll(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
+    private void ContinueTurn(Frame frame, Scene scene, RunContext run, CancellationToken cancel, int sign)
     {
-        if (_facingFrom is not { } start) { _rollSign = 0; return; }
+        if (_facingFrom is not { } start) { _turnSign = null; return; }
         long until = start.Start + start.Pulse;
-        string prior = ApproachWindow.Keys(start.Direction)[0];
+        var prior = ApproachWindow.Keys(start.Direction);
         void Stop(string reason)
         {
-            run.Send(new(InputKind.Release, game.Settings.Bindings[prior]));
+            foreach (string key in prior) run.Send(new(InputKind.Release, game.Settings.Bindings[key]));
             int actual = (int)Math.Clamp(run.NowMs - start.Start, 1, start.Pulse);
             _facingMs -= start.Pulse - actual;
             _facingFrom = start with { Pulse = actual };
             _ready = start.Start + actual + 70;
-            _rollSign = 0;
-            run.Log.Add("dailyChests.interact", $"direct id={_spec.ChestId} roll=stop reason={reason} arrow={scene.HeadingDeg:F1} ms={actual} usedMs={_facingMs}");
+            _turnSign = null;
+            run.Log.Add("dailyChests.interact", $"direct id={_spec.ChestId} {(sign == 0 ? "point" : "roll")}=stop reason={reason} arrow={scene.HeadingDeg:F1} ms={actual} usedMs={_facingMs}");
         }
 
         WatchPrompt(frame, scene);
@@ -110,9 +114,8 @@ public sealed partial class DirectChests
         if (run.NowMs >= until || !scene.Flying || scene.InCombat || scene.HeadingDeg is not double arrow)
         { Stop("feedback"); return; }
         if (frame.CapturedMs <= start.Start) return;
-        int axis = ChestRequest.RollingAxis(start.View, arrow, _rollSign, start.Direction);
-        string key = ApproachWindow.Keys(axis)[0];
-        if (key == prior && until - run.NowMs > 80) return;
+        int axis = sign == 0 ? start.Direction : ChestRequest.RollingAxis(start.View, arrow, sign, start.Direction);
+        if (axis == start.Direction && until - run.NowMs > 80) return;
         var fix = game.Locator?.LocatePrecise(frame, scene, start.At, cancel);
         cancel.ThrowIfCancellationRequested();
         if (fix is not { Ambiguous: false, Position: { } at } || !game.IsCurrent(frame))
@@ -123,35 +126,46 @@ public sealed partial class DirectChests
         double drift = Math.Abs(Geometry.Turn(Geometry.Bearing(start.At, Target), bearing));
         if (!ChestRequest.AcceptFix(fix.Score, moved, range) || moved > .45 || drift + _sweptDegrees >= 30)
         { Stop("drift"); return; }
-        double left = _rollSign * Geometry.Turn(arrow, bearing);
+        double delta = Geometry.Turn(arrow, bearing);
+        double left = sign == 0 ? Math.Abs(delta) : sign * delta;
         if (left < -135 && start.Error >= 135) left += 360;
         int elapsed = (int)(run.NowMs - start.Start);
         if (left <= 30) { Stop("target"); return; }
-        if (elapsed >= 220 && start.Error - left < 6) { Stop("stalled"); return; }
+        if (elapsed >= 220 && start.Error - left < 6 &&
+            !(sign != 0 && _triedOtherSide && start.Arrow is double before && sign * Geometry.Turn(before, arrow) > 6))
+        { Stop("stalled"); return; }
         int remaining = tour.Limit("turnBudgetMs", 0) - (_facingMs - start.Pulse) - elapsed;
         double direction = start.View + axis * 45;
-        var tap = ChestRequest.AxisPulse(range, game.ForwardFlightRate(run.NowMs), Math.Min(left, 180),
+        if (sign == 0 && Math.Abs(Geometry.Turn(direction, bearing)) > 25) { Stop("bearing"); return; }
+        var tap = ChestRequest.AxisPulse(range, AxisSpeed(run.NowMs, axis), Math.Min(left, 180),
             1000 * moved / Math.Max(1, elapsed), tour.Limit("faceRetryMs", 120), remaining,
             false, true, axisError: Geometry.Turn(direction, bearing));
-        bool air = tour.AirTurnClear(stops[_index], at);
+        bool air = tour.Routine?.DirectFacing == true || tour.AirTurnClear(stops[_index], at);
         if (!air && !Supported(tour.DropSupport(stops[_index], at))) { Stop("surface"); return; }
         int ms = TurnClearance(tap, at, direction, arrow, air);
-        if (ms == 0 || run.NowMs >= until || elapsed + ms <= start.Pulse && key == prior)
+        if (ms == 0 || run.NowMs >= until)
         { Stop("clearance"); return; }
-        if (key != prior)
+        if (elapsed + ms == start.Pulse && axis == start.Direction) return;
+        if (elapsed + ms < start.Pulse && axis == start.Direction) { Stop("clearance"); return; }
+        var keys = ApproachWindow.Keys(axis);
+        if (axis != start.Direction)
         {
-            run.Send(new(InputKind.Release, game.Settings.Bindings[prior]));
-            run.Log.Add("dailyChests.interact", $"direct id={_spec.ChestId} roll=switch from={prior} to={key} arrow={arrow:F1} bearing={bearing:F1} moved={moved:F2} elapsed={elapsed}");
+            run.Send(new(InputKind.Release, game.Settings.Bindings[prior[0]]));
+            run.Log.Add("dailyChests.interact", $"direct id={_spec.ChestId} roll=switch from={prior[0]} to={keys[0]} arrow={arrow:F1} bearing={bearing:F1} moved={moved:F2} elapsed={elapsed}");
         }
-        run.Send(new(InputKind.Hold, game.Settings.Bindings[key], ms));
+        foreach (string key in keys) run.Send(new(InputKind.Hold, game.Settings.Bindings[key], ms));
         _facingMs += elapsed + ms - start.Pulse;
         _facingFrom = start with { Pulse = elapsed + ms, Direction = axis };
         _ready = start.Start + elapsed + ms + 70;
     }
 
+    // Bound diagonal travel even on mounts that do not normalize the two axes.
+    private double AxisSpeed(long now, int axis) =>
+        game.ForwardFlightRate(now) * (axis % 2 == 0 ? 1 : Math.Sqrt(2));
+
     private int TurnClearance((int Ms, double Travel) tap, WorldPoint at, double axis, double? heading, bool open)
         => ChestRequest.SupportedTurn(tap, at, Target, atlas.UnitsPerMeter, axis, heading,
-            p => SafeSurface(p) || open && tour.AirTurnClear(stops[_index], p));
+            p => open && tour.Routine?.DirectFacing == true || SafeSurface(p) || open && tour.AirTurnClear(stops[_index], p));
 
     // Called after a new three-fix window, before any menu action or subsequent descent.
     private void ObserveFacing(RunContext run, Scene scene)
@@ -195,7 +209,12 @@ public sealed partial class DirectChests
             _distance is < .85 or > 2.4 || !double.IsFinite(camera)) return null;
         double bearing = Geometry.Bearing(_position, Target);
         double? error = ArrowError;
-        if (arrival && (_arrivalTurn || _descents != 0 || error == null)) return null;
+        bool freeTurn = scene.Mounted && tour.Routine?.DirectFacing == true;
+        bool alternate = freeTurn && !_triedOtherSide && _noTurnProgress > 0 && error > 25 &&
+            scene.HeadingDeg.HasValue && _returnMs == 0;
+        bool direct = arrival && UseAxes && !alternate;
+        if (arrival && !alternate && (_directDepth == _descents || error == null ||
+            (direct ? _noTurnProgress > 0 : _descents != 0))) return null;
         // Packages without faceRetryMs only request a brief W at the centre of the scan.
         if (!VerifyFacing && (!scene.Flying || _otherRows || _fan is not (0 or 3) ||
             _orientations >= (_fan == 0 ? 1 : 2) || Math.Abs(Geometry.Turn(camera, bearing)) > 10 ||
@@ -208,30 +227,32 @@ public sealed partial class DirectChests
             return null;
         }
         if (FacingConfirmed && _returnMs == 0) return Skip("aligned");
-        if (!ChestRequest.WithinTurnHeight(_z, _spec.ChestPosition.Z,
+        if (!freeTurn && !ChestRequest.WithinTurnHeight(_z, _spec.ChestPosition.Z,
                 VerifyFacing ? tour.Ground(stops[_index], _position) : null)) return Skip("height");
         if (UseAxes && _sweptDegrees >= 35) return Skip("orbit");
         bool newView = _fan == 3 && _noTurnProgress == 2 && _stalledView is double prior &&
             Math.Abs(Geometry.Turn(prior, camera)) >= 22.5 && error.HasValue;
-        if (UseAxes && _noTurnProgress >= 2 && !newView) return Skip("no_progress");
+        if (UseAxes && _noTurnProgress >= 2 && !newView && !alternate) return Skip("no_progress");
         if (UseAxes && (_orientations >= 10 || _facingMs + 25 > tour.Limit("turnBudgetMs", 0))) return Skip("limit");
         if (VerifyFacing && !UseAxes && (_orientations >= 4 || _fan == 0 && _turnsHere >= 2 ||
             _fan != 0 && _lastFacingFan == _fan)) return Skip("limit");
         double? heading = UseAxes && error.HasValue ? scene.HeadingDeg : null;
-        bool air = scene.Flying && heading.HasValue && tour.AirTurnClear(stops[_index], _position);
+        bool air = freeTurn || scene.Flying && heading.HasValue && tour.AirTurnClear(stops[_index], _position);
         if (!air && !Supported(tour.DropSupport(stops[_index], _position))) return Skip("support");
-        bool roll = !arrival && _fan == 0 && _pressedAt == 0 && _noTurnProgress == 0 && !_cloudView &&
-            scene.Flying && heading.HasValue && error >= 75 && Math.Abs(Geometry.Turn(camera, bearing)) <= 12;
-        int sign = roll ? Math.Sign(Geometry.Turn(heading!.Value, bearing)) : 0;
+        bool live = _fan == 0 && _pressedAt == 0 && !_cloudView && scene.Flying && heading.HasValue;
+        bool reverseRoll = alternate && live && error >= 135;
+        bool roll = reverseRoll || !arrival && !alternate && live && (_noTurnProgress == 0 || _noTurnProgress == 1 && _directDepth >= 0) &&
+            error >= 75 && Math.Abs(Geometry.Turn(camera, bearing)) <= 12;
+        int sign = roll ? Math.Sign(Geometry.Turn(heading!.Value, bearing)) * (reverseRoll ? -1 : 1) : 0;
         int eighth = _returnMs != 0 && heading is double arrow
             ? ApproachWindow.Eighth(camera, arrow + Math.Sign(_returnMs) * 45)
             : roll ? ChestRequest.RollingAxis(camera, heading!.Value, sign)
+            : alternate ? ChestRequest.AlternateAxis(camera, heading!.Value, bearing)
+            : direct ? ApproachWindow.Eighth(camera, bearing)
             : ChestRequest.TurnAxis(camera, bearing, _boxOffset, heading, _rearTap);
         bool follow = _rearTap?.Direction == eighth;
         double axis = camera + 45 * eighth;
-        double speed = game.ForwardFlightRate(run.NowMs);
-        // Bound diagonal travel even on mounts that do not normalize the two axes.
-        if (eighth % 2 != 0) speed *= Math.Sqrt(2);
+        double speed = AxisSpeed(run.NowMs, eighth);
         bool canBack = !arrival && _spaces < (UseAxes ? 2 : 1) && _fan == 0;
         int pulse;
         if (UseAxes)
@@ -244,13 +265,13 @@ public sealed partial class DirectChests
                 // Space is radial even when the next turning key is tangential.
                 eighth = ApproachWindow.Eighth(camera, bearing);
                 axis = camera + 45 * eighth;
-                double radialSpeed = game.ForwardFlightRate(run.NowMs) * (eighth % 2 == 0 ? 1 : Math.Sqrt(2));
+                double radialSpeed = AxisSpeed(run.NowMs, eighth);
                 tap.Ms = -Math.Min(-tap.Ms, (int)(1000 * tap.Travel / radialSpeed));
                 if (tap.Ms > -25) return Skip("clearance");
             }
             if (tap.Ms == 0) return Skip(error == null ? "arrow" : "clearance");
             pulse = TurnClearance(tap, _position, axis, error >= 65 ? scene.HeadingDeg : null, air);
-            if (pulse == 0) return Skip("surface");
+            if (pulse == 0) return Skip(freeTurn ? "clearance" : "surface");
         }
         else
         {
@@ -271,7 +292,8 @@ public sealed partial class DirectChests
         if (back) _spaces++;
         else
         {
-            _arrivalTurn |= arrival;
+            if (alternate) _triedOtherSide = true;
+            else if (arrival) _directDepth = _descents;
             _turned = false;
             _orientations++;
             _turnsHere++;
@@ -289,16 +311,17 @@ public sealed partial class DirectChests
         }
         _promptArrow = null;
         _nextPromptRead = _promptAt = 0;
-        _rollSign = back ? 0 : sign;
+        _turnSign = !back && (roll || direct && live && error >= 65) ? sign : null;
         if (VerifyFacing) _facingFrom = (_position, heading, error, pulse, direction, run.NowMs, camera);
         _facingMs += ms;
         _checkFacing = true;
         _probe = false;
         _fixes.Clear();
         _stablePosition = false;
-        run.Log.Add("dailyChests.interact", $"direct id={_spec.ChestId} orient={(back ? "space" : "face")} arrow={scene.HeadingDeg:F1} camera={camera:F1} bearing={bearing:F1} error={error:F1} dist={_distance:F2} ms={ms} keys={string.Join('+', keys)} other={_otherRows} fan={_fan} descent={_descents} arrival={arrival} box={_boxOffset != null} usedMs={_facingMs} inbound={_inbound?.Degrees:F1} follow={follow} stalled={_noTurnProgress}");
+        string action = back ? "space" : alternate ? "alternate" : direct ? "direct" : "face";
+        run.Log.Add("dailyChests.interact", $"direct id={_spec.ChestId} orient={action} arrow={scene.HeadingDeg:F1} camera={camera:F1} bearing={bearing:F1} error={error:F1} dist={_distance:F2} ms={ms} keys={string.Join('+', keys)} other={_otherRows} fan={_fan} descent={_descents} arrival={arrival} box={_boxOffset != null} usedMs={_facingMs} inbound={_inbound?.Degrees:F1} follow={follow} stalled={_noTurnProgress}");
         foreach (var key in keys)
-            run.Send(new(VerifyFacing && _rollSign == 0 ? InputKind.Tap : InputKind.Hold, game.Settings.Bindings[key], ms));
+            run.Send(new(VerifyFacing && _turnSign == null ? InputKind.Tap : InputKind.Hold, game.Settings.Bindings[key], ms));
         _ready = run.NowMs + ms + (!UseAxes ? 180 : _cloudView ? 120 : 70);
         return Pending;
     }

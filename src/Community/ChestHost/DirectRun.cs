@@ -17,7 +17,10 @@ public sealed partial class DirectChests
     private long _deadline, _walkReady;
     private bool _assigned, _onSite, _retry, _canLink, _airborne;
     private double _knownZ;
+    private bool _verifyDeparture;
     private bool _approachConfirmed;
+    private TimedFlight? FinalDrop => tour.Routine?.DirectDescent == true && _travel is TimedFlight flight &&
+        !stops[_index].Cave && _wp == _leg.Route.Points.Length - 1 ? flight : null;
     private readonly BossEscapeGuard _transitBoss = new();
 
     public Action<ChestVisit[]>? Recorded { get; init; }
@@ -44,6 +47,14 @@ public sealed partial class DirectChests
     {
         _inbound = null;
         if (_travel == null || _onSite) { Reset(releasedAt); return; }
+        if (FinalDrop is { } drop)
+        {
+            if (_assigned && drop.InterruptFinalHeight(releasedAt)) _assigned = false;
+            _fixes.Clear();
+            _overLidAt = null;
+            _start = _ready = releasedAt;
+            _z = drop.EstimatedZ ?? _z;
+        }
         _travel.Resume(releasedAt, _hint, _assigned);
         _deadline = releasedAt + 150000;
     }
@@ -72,7 +83,8 @@ public sealed partial class DirectChests
                 tour.LandingSurface(stop, points[approach].Position);
             _travel = RouteMovement.Depart(game, atlas, _leg.Route, _leg.Origin, align
                 ? (index, here) => index == approach && ChestRequest.InboundBrake(points[index - 1].Position,
-                    points[index].Position, here, points[index].Radius, atlas.UnitsPerMeter, lead) : null);
+                    points[index].Position, here, points[index].Radius, atlas.UnitsPerMeter, lead) : null,
+                verifyDepartureHeight: _leg.Connected && _airborne && _verifyDeparture);
         }
         else
         {
@@ -116,6 +128,8 @@ public sealed partial class DirectChests
             var points = _leg.Route.Points;
             if (!_assigned)
             {
+                if (FinalDrop is { } drop)
+                    return await PrepareDrop(frame, run, drop, points[^1], cancel).ConfigureAwait(false);
                 _travel.Target(_wp, _hint, _wp > 0, _wp == points.Length - 1);
                 _assigned = true;
                 run.Update(run.Live with { Target = points[_wp].Position });
@@ -125,7 +139,11 @@ public sealed partial class DirectChests
             if (game.BlockedReason is { } problem) return run.Unavailable(problem);
             if (_wp >= _inboundIndex && frame != null && UseAxes)
                 ObserveInbound(frame, run.Live);
-            if (arrival == Arrival.Approaching) return StepResult.Continue;
+            if (arrival == Arrival.Approaching)
+            {
+                if (FinalDrop is { } descent) CheckDropDrift(frame, run, descent);
+                return StepResult.Continue;
+            }
             if (arrival == Arrival.Review) return StepResult.Review;
             if (arrival != Arrival.Confirmed)
             {
@@ -136,7 +154,15 @@ public sealed partial class DirectChests
             }
             _hint = run.Live.Pose;
             _assigned = false;
-            if (++_wp < points.Length) return StepResult.Continue;
+            if (++_wp < points.Length)
+            {
+                if (FinalDrop != null)
+                {
+                    Begin(stop.Spec, _hint ?? points[^2].Position, run.NowMs);
+                    _ready += 120;
+                }
+                return StepResult.Continue;
+            }
             _approachConfirmed = true;
             return Arrive(run, _hint ?? points[^1].Position);
         }
@@ -273,9 +299,20 @@ public sealed partial class DirectChests
             (ground.HasValue || scene.Flying && !_ground && _dismount == 0) &&
             atlas.DistanceMeters(_position, stop.At) < (_fighting && clearLaunch ? 7 : 4) &&
             (!_fighting || _combatFix && !scene.InCombat);
-        run.Log.Add("dailyChests.transit", $"direct id={stop.Id} continue={_canLink} ground={ground:F2} combatFix={_combatFix} distance={atlas.DistanceMeters(_position, stop.At):F2} next={following?.Id} exit={stop.Spec.ExitPolicy}");
-        _knownZ = ground ?? _z;
         _airborne = scene?.Flying == true;
+        // A collected chest gives a local datum, not a new player XY. A blind
+        // key, an empty site or a reward earned after moving in combat cannot.
+        _knownZ = ground ?? _z;
+        string source = ground.HasValue ? "ground" : "estimate";
+        _verifyDeparture = false;
+        if (_canLink && _airborne && !_fighting && !stop.Cave && tour.Routine is { DirectDescent: true } routine)
+        {
+            (_knownZ, source, bool uncertain) = ChestRequest.DepartureHeight(_z, stop.Spec.ChestPosition.Z,
+                tour.Ground(stop, _position), outcome.IsCollected, _descents > 0 && _depthTried,
+                _travel is TimedFlight { HandoffLiftGap: true });
+            _verifyDeparture = uncertain && routine.VerifyDeparture && game.Settings.CalibrateFlight;
+        }
+        run.Log.Add("dailyChests.transit", $"direct id={stop.Id} continue={_canLink} ground={ground:F2} combatFix={_combatFix} distance={atlas.DistanceMeters(_position, stop.At):F2} next={following?.Id} exit={stop.Spec.ExitPolicy} departureZ={_knownZ:F2} source={source} verify={_verifyDeparture}");
         _hint = _canLink ? _position : null;
         _walk = null;
         _travel = null;

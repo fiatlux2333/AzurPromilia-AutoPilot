@@ -33,6 +33,26 @@ public sealed record ChestRequest(string MapId, int Limit, int DistanceCm, int F
         double.IsFinite(score + jump + distance) && score >= .4 && jump <= 15 &&
         (jump <= 3 && distance <= 6 || score >= .46);
 
+    // Leave room for braking error before descending. A smaller inner radius
+    // after the drop avoids chasing minor contact drift back and forth.
+    public static bool ClearOfLid(double distance, bool beforeDrop) =>
+        double.IsFinite(distance) && distance >= (beforeDrop ? 1.1 : .95);
+
+    public static int OffsetAxis(WorldPoint chest, WorldPoint pad, WorldPoint here, double distance,
+        double camera, double goal)
+    {
+        double radial = Geometry.Bearing(chest, distance < .25 ? pad : here);
+        return ApproachWindow.Eighth(camera, radial + (distance > goal ? 180 : 0));
+    }
+
+    public static (double Z, string Source, bool Verify) DepartureHeight(double estimate, double chest,
+        double? floor, bool collected, bool probed, bool liftGap)
+    {
+        if (collected) return (chest, "chest", false);
+        if (probed && floor.HasValue && !liftGap) return (floor.Value, "floor", false);
+        return (estimate, "estimate", liftGap || probed && !floor.HasValue);
+    }
+
     public static double? FacingError(double bearing, double? previous, double? heading) =>
         previous is double a && heading is double b && double.IsFinite(bearing + a + b) &&
         Math.Abs(Geometry.Turn(a, b)) <= 12 ? Math.Abs(Geometry.Turn(b, bearing)) : null;
@@ -147,6 +167,10 @@ public sealed record ChestRequest(string MapId, int Limit, int DistanceCm, int F
     public static bool TurnProgress(double? previous, double? current) =>
         current is <= 25 || previous is double before && current is double after && before - after >= 5;
 
+    // After a blocked turn, steer a quarter turn to the other side first.
+    public static int AlternateAxis(double camera, double arrow, double bearing) =>
+        ApproachWindow.Eighth(camera, arrow - Math.CopySign(90, Geometry.Turn(arrow, bearing)));
+
     // The mount can initially drift along the old heading as it slews. Validate
     // both directions, allowing one shorter tap if the whole path is too tight.
     public static int SupportedTurn((int Ms, double Travel) tap, WorldPoint from, WorldPoint target,
@@ -191,12 +215,12 @@ public sealed record ChestRequest(string MapId, int Limit, int DistanceCm, int F
     // Only the approach to the planned hover height updates the estimate. Contact can
     // stop the extra descent early or push the mount sideways on a slope.
     public static (double Planned, double Extra) MountedDescent(double distance, double heightAboveHover,
-        int depthCm, bool fullSupport)
+        int depthCm, int terrainLimitCm)
     {
         if (!double.IsFinite(distance + heightAboveHover) || distance is < .85 or > 2.4 ||
-            heightAboveHover is < -2 or > 8 || depthCm <= 0) return default;
+            heightAboveHover is < -2 or > 8 || depthCm <= 0 || terrainLimitCm <= 0) return default;
         double planned = Math.Max(0, heightAboveHover);
-        return (planned, Math.Min(8 - planned, Math.Min(depthCm, fullSupport ? 200 : 100) / 100d));
+        return (planned, Math.Min(8 - planned, Math.Min(depthCm, terrainLimitCm) / 100d));
     }
 
     // A level stop and the vertical hold that follows it can share the same XY.

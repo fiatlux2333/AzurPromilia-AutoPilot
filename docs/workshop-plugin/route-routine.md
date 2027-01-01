@@ -2,6 +2,15 @@
 
 V2 手动插件可在 plugin.json 顶层写入 routine。当前接入点为 chestRoute 工作区和 task.chests 权限。每次执行仍要玩家确认地图和点位。旧包省略 routine 时沿用原执行路径。发布需要指定工作区和规则，只能申请 task.chests，通过工坊审核后在支持该工作区的客户端显示。
 
+## 0.5.9 的侧方直降与换向
+
+- 有 `turnBudgetMs` 且在 `flow` 中使用 `orient` 时，骑乘转身可以直接按箱位选择八向键。转身只复核位置、箱心留距、箭头和菜单，地形仍用于额外下探、落地和步行。在这个模式下，`flow.start` 含 `descend` 且省略 `lower` 即选择箱位直降。保留 `start` 的 `lower` 可沿用悬停接近。
+- 普通飞行点在箱侧刹车，三帧精定位后才执行最后的定高动作。距箱心不足 1.10 米时向外挪，超过 2.40 米时从当前侧靠近，几乎重叠时按计划侧移出。主下降在实测位置进行，目标为箱位 Z。树冠下的横向入口保留通行高度，特殊洞穴和步行段沿用专用路径。下降中连续定位过近会中断并复核，低空距箱心不足 0.95 米会重新让位。
+- 可在 `start` 把 `flying+near:orient` 放在 `flying+near+!deepened+!other:descend` 前。每档先对准箱位，未转动可换另一侧。明确的宝箱菜单优先。可在 `hover` 的 `scan` 和 `finish` 之间加入 `last+misaligned+!mountedOnly:land`，让仍未对准的点尝试安全下骑。没有可靠落脚面时仅尝试附近可用落点。
+- `probeDepthCm` 大于 200 时，直降后的开阔地按完整支撑、窄边、外圈临边或缺口、脚下无同层支撑且空中有净空分档，各自每次最多补降 3.5、2.5、2、1 米。首次转身受阻且无其他菜单时，`scan` 可用 `flying+near+!probed+!other:descend@start` 请求第二次下探。每点最多两次，额外按键时长不累计为实际位移。
+- 骑乘连续飞行优先使用已确认领取的箱位高程。未确认且补降后仍有同层地面时，可沿用该处地面作参考。只有规则包含 `measure` 且玩家开启高程校准，才会在缺少同层支撑的补降或升降画面中断后仍未核实时，尝试在下一段途中插旗。轻微平移、连续未领取、普通长降和传送重开均不单独触发。
+- `lidOffset`、`dropReady`、`dropPaused` 对应让位、授权下降和中途复核。`orient=direct`、`orient=alternate`、`orient=check` 分别记录选键、换向和复核。续飞记录含 `departureZ`、`source`、`verify`，实际发起途中测高时记录 `event=verifyDeparture`。沿用本机记录和既有权限。
+
 ## 0.5.8 的连续转身和补降
 
 - 在 `flow.start` 中把 `flying+near:face` 放在 `lower` 之后、`search@scan` 之前。先对准箱位，进入 `hover` 后由 `front:orient` 控制角色。进入扇形搜索时才左右观察。镜头尚未对准时，近距离最多调整三次。

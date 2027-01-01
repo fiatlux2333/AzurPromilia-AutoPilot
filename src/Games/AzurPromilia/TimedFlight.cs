@@ -72,6 +72,27 @@ public sealed partial class TimedFlight : IRouteTravel
     void IRouteTravel.Target(int index, WorldPoint? lastMeasured, bool continuous, bool lastPoint) =>
         Target(index, lastMeasured, continuous, lastPoint);
 
+    // A caller that has already stopped and refined XY can execute the last
+    // absolute height hold in place, without steering back to the authored XY.
+    public void TargetFinalHeight(WorldPoint measured)
+    {
+        var point = _route.Points[^1];
+        if (point is not { Travel: Travel.Air, Kind: WaypointKind.Stop, HoldTarget.Z: not null } ||
+            _vertical.Pending) throw new DataError("route.verticalTarget");
+        Target(_route.Points.Length - 1, measured, true, true, point with { X = measured.X, Y = measured.Y });
+        _arrived = true;
+    }
+
+    public bool InterruptFinalHeight(long at)
+    {
+        if (!_lastPoint || !_localStop || _return?.Point != null || _return?.Pin != null ||
+            !_arrived && !_finishAfterVertical) return false;
+        _vertical.StopPulse(at);
+        _vertical.Clear();
+        _arrived = _finishAfterVertical = false;
+        return true;
+    }
+
     void IRouteTravel.Resume(long releasedAt, WorldPoint? checkpoint, bool targetSet)
     {
         if (targetSet && _game.Settings.RejoinFlight && _return != null &&
@@ -185,7 +206,7 @@ public sealed partial class TimedFlight : IRouteTravel
         if (_return?.Pin is { } pin)
         {
             var reading = await _return.ReadAltitude(frame, scene, run, token).ConfigureAwait(false);
-            if (pin.Deferred) _initialTried = false;
+            if (pin.Deferred && !VerifyDepartureHeight) _initialTried = false;
             return reading;
         }
 
