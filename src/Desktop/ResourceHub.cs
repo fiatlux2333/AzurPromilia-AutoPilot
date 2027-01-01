@@ -11,6 +11,7 @@ internal sealed partial class Shell
     private const string HubAddress = "https://ap.88480721.xyz/next/";
     private WebView2? _hub;
     private bool _hubReady;
+    private int _hubNavigation;
     private string? _hubTheme;
     private int _hubRadiusPx;
     private (int Width, int Height, int Radius) _hubClip;
@@ -118,7 +119,7 @@ internal sealed partial class Shell
             {
                 e.Cancel = _hub != view || !Uri.TryCreate(e.Uri,UriKind.Absolute,out var uri) ||
                     uri.GetLeftPart(UriPartial.Path) != HubAddress;
-                if (!e.Cancel) _hubReady = false;
+                if (!e.Cancel) { _hubReady = false; _hubNavigation++; }
             };
             core.NavigationCompleted += (_, e) =>
             {
@@ -152,6 +153,12 @@ internal sealed partial class Shell
                         core.PostWebMessageAsJson(_hubTheme!);
                     }
                     else if (!_hubReady || !view.IsVisible) return;
+                    else if (type.GetString() == "choosePlugin")
+                    {
+                        if (msg.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String &&
+                            id.TryGetGuid(out var request)) _ = ChoosePluginAsync(core, request, _hubNavigation);
+                        return;
+                    }
                     else if (type.GetString() == "plugins")
                     {
                         HubEvent(new { type = "plugins" });

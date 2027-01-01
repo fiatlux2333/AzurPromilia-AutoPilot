@@ -179,12 +179,13 @@ internal static partial class Program
 
         var world = Sample("world-ready");
         var host = new Version(1, 0, 0);
-        CommunityProgram Read(string body, bool publish = false, string member = "plugin.json", string? checksum = null)
+        byte[] Package(string body, string member = "plugin.json", string? checksum = null, string id = "example.world-ready",
+            string minHost = "0.0.0")
         {
             var meta = new
             {
-                id = "example.world-ready", title = "World", author = "Author", description = "Read only",
-                type = "plugin", game = "azur-promilia", mapId = "", locale = "zh-CN", minHost = "0.0.0",
+                id, title = "World", author = "Author", description = "Read only",
+                type = "plugin", game = "azur-promilia", mapId = "", locale = "zh-CN", minHost,
                 version = "1.0.0", files = new Dictionary<string, string>
                 { ["plugin.json"] = checksum ?? CommunityArchive.Hash(Encoding.UTF8.GetBytes(body)) }
             };
@@ -199,7 +200,11 @@ internal static partial class Program
                 Add("manifest.json", JsonSerializer.Serialize(meta));
                 Add(member, body);
             }
-            var parsed = CommunityArchive.Parse(bytes.ToArray(), "azur-promilia", host, "zh-CN", publish);
+            return bytes.ToArray();
+        }
+        CommunityProgram Read(string body, bool publish = false, string member = "plugin.json", string? checksum = null)
+        {
+            var parsed = CommunityArchive.Parse(Package(body, member, checksum), "azur-promilia", host, "zh-CN", publish);
             return CommunityProgram.Parse(parsed.Program);
         }
         void Reject(Action action, string reason, string field)
@@ -219,6 +224,11 @@ internal static partial class Program
         Check(Read(Sample("codex-list")).Capabilities.Contains("codex.read"), "catalog permission");
         Check(Read(Sample("home-drafts")).View?.GetProperty("slots").GetInt32() == 4, "slot draft");
         Reject(() => Read(world, true), "community.localOnly", "minHost");
+        var future = Package(world, id: "author.world", minHost: "2.0.0");
+        Check(CommunityArchive.ParseSubmission(future).Manifest.Id == "author.world", "submission independent of installed host");
+        Reject(() => CommunityArchive.Parse(future, "azur-promilia", host, "zh-CN", true), "pack.compatibility", "install future version");
+        Reject(() => CommunityArchive.ParseSubmission(Package(world)), "community.localOnly", "submit example");
+        Reject(() => CommunityArchive.ParseSubmission(Package(world, "../plugin.json")), "community.archive", "submit unrelated archive");
         Reject(() => Read(world, member: "../plugin.json"), "community.archive", "member");
         Reject(() => Read(world, checksum: new string('0', 64)), "community.digest", "member digest");
         Reject(() => Read(world.Insert(1, "\"entry\":\"observe\",")), "community.schema", "duplicate");

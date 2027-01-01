@@ -88,7 +88,7 @@ export default function ResourceHub({ installed }: { installed: boolean }) {
         { action: 'show', leftPx: inset(rect.left), topPx: inset(rect.top),
           rightPx: inset(root.right - rect.right), bottomPx: inset(root.bottom - rect.bottom),
           radiusPx: inset(radius),
-          theme: { type: 'theme', palette, theme, pluginCatalog: true } })
+          theme: { type: 'theme', palette, theme, pluginCatalog: true, pluginPicker: true } })
         .catch(() => { if (active) fail(t('hub.unavailable')) })
     }
     const sizes = new ResizeObserver(position)

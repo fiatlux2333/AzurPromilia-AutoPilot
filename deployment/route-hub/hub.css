@@ -1269,6 +1269,9 @@ footer input {
 }
 
 .community-review { overflow-wrap: anywhere; }
+.plugin-picker .line { gap: 12px; margin-top: 8px; }
+.plugin-picker .button { flex: none; }
+.plugin-picker bdi { overflow-wrap: anywhere; }
 .pluginUpload input[type='file'] { cursor: pointer; padding: 6px; }
 .pluginUpload input::file-selector-button {
   background: var(--wash);

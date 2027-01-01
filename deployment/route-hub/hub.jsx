@@ -252,6 +252,7 @@ function App() {
   const [canSubmit, setCanSubmit] = use(false)
   const [reviewKey, setReviewKey] = use(0)
   const [nativeCatalog, setNativeCatalog] = use(false)
+  const [nativePicker, setNativePicker] = use(false)
   const [catalog, showCatalog] = use(false)
   const [items, set] = use([]),
     [list, layout] = use(localStorage.hubView === 'list'),
@@ -383,6 +384,7 @@ function App() {
         root.theme = data.theme
         root.palette = data.palette
         setNativeCatalog(data.pluginCatalog === true)
+        setNativePicker(data.pluginPicker === true)
       }
       if (data.type === 'publish') {
         add(data.routes, append.current)
@@ -1140,7 +1142,7 @@ function App() {
                 {modal === 'account' || modal === 'login' || (modal === 'pluginUpload' && !user) ? (
                   accountForm
                 ) : modal === 'pluginUpload' ? (
-                  canSubmit ? <CommunityUpload api={api} run={run} busy={busy} close={close} submitted={state => {
+                  canSubmit ? <CommunityUpload api={api} host={host} nativePicker={nativePicker} run={run} busy={busy} close={close} submitted={state => {
                     show('')
                     openReview()
                     toast(COMMUNITY_LABELS['hub.pluginState'] + ' · ' + state)
