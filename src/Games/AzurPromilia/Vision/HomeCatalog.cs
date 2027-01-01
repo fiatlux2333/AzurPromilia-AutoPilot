@@ -112,11 +112,7 @@ internal sealed partial class ScreenAnalysis
             var point = Area(key).Center;
             hits[key] = PointAt(point.X, point.Y - (module == "cook" ? Px(18) : 0));
         }
-        string amount = module == "cook" ? "cookAmount" : "amount";
-        await RecognizeText(amount, token).ConfigureAwait(false);
-        CheckOne(Area(amount));
-        if (!hits.Keys.Any(k => k.StartsWith("amount.", StringComparison.Ordinal)))
-            HomeLine(await ReadCard(Area(amount), 1, token).ConfigureAwait(false), Area(amount), amount);
+        await ReadAmount(module == "cook" ? "cookAmount" : "amount", token).ConfigureAwait(false);
     }
 
     private void CatalogScroll(PixelRect grid, int? origin, int slots)

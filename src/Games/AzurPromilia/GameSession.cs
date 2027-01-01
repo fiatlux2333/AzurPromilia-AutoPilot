@@ -282,6 +282,7 @@ public sealed partial class GameSession : IDisposable
 
     private void BreakContinuity()
     {
+        _vision.Buildings.Reset();
         InterruptionReason = null;
         Discontinuity++;
     }
@@ -405,6 +406,8 @@ public sealed partial class GameSession : IDisposable
         }
         long now = run.NowMs;
         if (_watchRow) ObserveBuildingRow(frame);
+        if (_vision.Buildings.Tracking && frame.Sequence > _afterFrame && now < _waitUntil &&
+            ScreenAnalysis.BuildingRow(frame) is int center) _vision.Buildings.Track(center);
         if (now < _waitUntil) return false;
         if (_pageRecovery.Waiting(now, frame.Sequence))
         {

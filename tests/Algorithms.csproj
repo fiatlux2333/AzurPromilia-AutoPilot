@@ -73,10 +73,12 @@
     <Compile Include="../src/Plugins/Home/HomeBuildings.cs" Link="HomeBuildings.cs"/>
     <Compile Include="../src/Plugins/Home/EggSelection.cs" Link="EggSelection.cs"/>
     <Compile Include="../src/Plugins/Home/SmeltPlan.cs" Link="SmeltPlan.cs"/>
+    <Compile Include="../src/Plugins/Home/ProductionEvidence.cs" Link="ProductionEvidence.cs"/>
     <Compile Include="../src/Plugins/Home/MillOrder.cs" Link="MillOrder.cs"/>
     <Compile Include="../src/Plugins/Home/QueueTime.cs" Link="QueueTime.cs"/>
     <Compile Include="../src/Plugins/Home/SeedSelection.cs" Link="SeedSelection.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeSchedule.cs" Link="HomeSchedule.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/BuildingGrid.cs" Link="BuildingGrid.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeHarvest.cs" Link="HomeHarvest.cs"/>
     <Compile Include="../src/Games/AzurPromilia/KiboAssociations.cs" Link="KiboAssociations.cs"/>
     <Compile Include="../src/Games/AzurPromilia/NearTeleport.cs" Link="NearTeleport.cs"/>

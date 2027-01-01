@@ -21,6 +21,8 @@ public sealed record Scene(
     public int HomeFreeSlots => MillView.FreeSlots(Hits.ContainsKey("idleSlot0"), Hits.ContainsKey("idleSlot1"),
         Hits.ContainsKey("idleSlot2"), Hits.ContainsKey("idleSlot3"));
     public int HomeAmount() => HomeReading("amount.");
+    // Conflicting readings also produce zero, but never qualify for a duration fallback.
+    public bool AmountMissing => !Hits.Keys.Any(key => key.StartsWith("amount.", StringComparison.Ordinal));
     public int EggRows() => HomeReading("eggRows.");
     public int BatchSeconds() => HomeReading("eggTime.");
     public int QueueSeconds(int slot = 0) => HomeReading(slot == 0 ? "clock0." : $"clock{slot}.");
@@ -31,7 +33,7 @@ public sealed record Scene(
         foreach (string key in Hits.Keys)
         {
             if (!key.StartsWith(prefix, StringComparison.Ordinal)) continue;
-            if (result != 0 || !int.TryParse(key.AsSpan(prefix.Length), out result)) return 0;
+            if (result != 0 || !int.TryParse(key.AsSpan(prefix.Length), out result) || result <= 0) return 0;
         }
         return result;
     }

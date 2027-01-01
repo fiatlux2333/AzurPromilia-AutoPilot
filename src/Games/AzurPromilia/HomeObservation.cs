@@ -21,6 +21,8 @@ public sealed partial class GameSession
 
     private void WatchBuildingRow(Scene scene, InputAction action)
     {
+        if (scene.Page == "ap.buildings" && action.Kind == InputKind.Scroll) _vision.Buildings.Scroll(action.Value);
+        else _vision.Buildings.Reset();
         BuildingRowMoved = false;
         _watchRow = action is { Kind: InputKind.Scroll, Value: < 0 } && scene.Page == "ap.buildings" &&
             scene.Hits.Keys.Any(k => k.StartsWith("buildingBottom.", StringComparison.Ordinal));

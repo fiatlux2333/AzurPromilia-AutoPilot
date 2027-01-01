@@ -26,6 +26,8 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
     private string? _entry;
     private bool _closing;
     private Scene? _pendingBatch;
+    private ProductionEvidence _maximum;
+    private string? _maximumQuality;
     private (int Target, int Amount, string? Quality)? _sample;
     private bool _monitoring;
     private long _nextBasketProbe;
@@ -57,6 +59,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
 
     private void Recheck()
     {
+        _maximum.Reset();
         _order.ResetEvidence();
         _shortageFrame = null;
         if (_phase != Phase.Enter) _retryAt = 0;
@@ -73,6 +76,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
 
     private void Next(Phase phase, RunContext run, int timeout = 9000)
     {
+        _maximum.Reset();
         _phase = phase;
         _retryAt = run.NowMs + 2200;
         _sample = null;
@@ -146,6 +150,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                 return Finish(run, "home.claimPending");
             return run.Unavailable("home.timeout", $"NO.{_number} / {_phase} / {run.Live.Page} / {run.Live.Overlay} / {run.Live.Status}");
         }
+        var previousPageMs = run.Live.PageMs;
         var scene = await game.ObserveAsync(frame, run, cancel, awaitingReward: !_hatch && _phase == Phase.Result,
             homeTarget: Label, pendingCard: _phase == Phase.Card, pendingHatchResult: _hatch && _phase == Phase.Result,
             readEgg: _hatch && (_phase == Phase.Select || _phase == Phase.Card && _retryAt != 0 && run.NowMs >= _retryAt),
@@ -154,6 +159,8 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             millLocal: job.MillUntilEmpty && ((_deadline - run.NowMs > 6000 && _phase is Phase.Enter or Phase.Inspect or Phase.Select or Phase.Quality or Phase.Quantity) ||
                 _phase == Phase.RefreshQuality && !_refreshRetry))
             .ConfigureAwait(false);
+        // A settle delay yields no scene and no new observation.
+        if (scene == null && run.Live.PageMs != previousPageMs) _maximum.Reset();
         if (game.BlockedReason is { } blocked) return run.Unavailable(blocked);
         if (_phase == Phase.Card && (run.Live.Status is "hatch.cardWatching" or "session.needsReview" or "hatch.recheck" ||
             scene?.CardReview == "matched" || scene?.Hits.Keys.Any(k => k is "danger" or "cardPrompt" or "confirmCard") == true))
@@ -242,8 +249,9 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             }
             return StepResult.Continue;
         }
-        if (scene.Page != Label || scene.Overlay != null)
+        if (scene.Page != Label || scene.Overlay != null || !_hatch && Has("danger"))
         {
+            _maximum.Reset();
             if (_phase is Phase.Card or Phase.Verify) _retryAt = 0;
             _lastFree = -1;
             return StepResult.Continue;
@@ -267,6 +275,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         }
         if (free < 0)
         {
+            _maximum.Reset();
             _lastFree = -1;
             return StepResult.Continue;
         }
@@ -290,7 +299,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             {
                 if (_phase == Phase.Card && detail == _submittedEgg && SelectedEgg() && StableBatch())
                     Retry("incubate");
-                if (!_hatch && amount == _expected && quality != null && quality == _originalQuality &&
+                if (!_hatch && amount > 0 && amount == _expected && quality != null && quality == _originalQuality &&
                     SelectedRecipe() && Has("product" + Recipe) && !Has("dimmed" + Recipe) &&
                     !Has("shortage") && Has("produce") && StableBatch())
                     Retry("produce");
@@ -450,8 +459,20 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         }
         else
         {
+            bool selected = SelectedRecipe();
+            bool canUseTime = job.Quantity == 0 && !_tailBatch && !_probeMinimum && free > 0 && selected &&
+                quality != null && Has("produce") && !Has("shortage") && !Has("dimmed" + Recipe);
+            int seconds = canUseTime ? scene.BatchSeconds() : 0;
+            bool missingAfterMax = _phase == Phase.Quantity && canUseTime && amount == 0 && quality == _maximumQuality && scene.AmountMissing;
+            if (!missingAfterMax) _maximum.Reset();
+            void BeginMaximum()
+            {
+                if (seconds <= 0) return;
+                _maximumQuality = quality;
+                _maximum.Begin(scene.FrameId, amount, seconds);
+            }
             if (CheckGray(scene, run)) return StepResult.Continue;
-            if (!SelectedRecipe())
+            if (!selected)
             {
                 if (_phase == Phase.Select) Retry("recipe" + Recipe);
                 return StepResult.Continue;
@@ -507,14 +528,21 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                 if (!game.Click(run, scene, job.Quantity == 0 ? "maximum" : "minimum", 480)) return StepResult.Continue;
                 _expected = job.Quantity == 0 ? amount : 1;
                 Next(Phase.Quantity, run);
+                BeginMaximum();
                 return StepResult.Continue;
             }
+            bool confirmedByTime = false;
             if (_tailBatch || job.Quantity == 0)
             {
-                if (amount <= 0) return StepResult.Continue;
-                if (amount == _expected && _retryAt != 0)
+                if (amount <= 0)
                 {
-                    Retry("maximum");
+                    if (!missingAfterMax || !_maximum.Confirm(scene.FrameId, seconds)) return StepResult.Continue;
+                    run.Stage("home.maxDuration", $"mill NO.{_number} recipe={Recipe} seconds={seconds}");
+                    confirmedByTime = true;
+                }
+                else if (amount == _expected && _retryAt != 0)
+                {
+                    if (Retry("maximum")) BeginMaximum();
                     return StepResult.Continue;
                 }
                 if (job.Quantity > 0 && amount > job.Quantity) return StepResult.Continue;
@@ -537,7 +565,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                 Next(Phase.Quantity, run);
                 return StepResult.Continue;
             }
-            if (!Has("produce") || !StableBatch()) return StepResult.Continue;
+            if (!Has("produce") || !confirmedByTime && !StableBatch()) return StepResult.Continue;
         }
         if (!game.Click(run, scene, _hatch ? "incubate" : "produce", 900)) return StepResult.Continue;
         if (_hatch) _submittedEgg = detail;
@@ -604,6 +632,11 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             return StepResult.Continue;
         }
         _topAttempts = 0;
+        if (HomeBuildings.Lost(scene))
+        {
+            if (_jump.Retry(game, scene, run, true, ref _scrolls, ref _lastBottom)) return StepResult.Continue;
+            return run.Unavailable("home.incompleteScan");
+        }
         if (_scrolls == 0) _scrolls = 1;
         int target = _targets?[_buildings] ?? 0;
         string cell = "cell." + target;
@@ -662,9 +695,8 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             Next(Phase.Return, run, 30000);
             return StepResult.Continue;
         }
-        if (!scene.Hits.Keys.Any(k => k.StartsWith("row.", StringComparison.Ordinal))) return StepResult.Continue;
         _scrolls++;
-        game.Act(run, scene, new(InputKind.Scroll, From: scene.Hits["buildingList"].Center, Value: -240), 850);
+        _jump.Next(game, scene, run);
         return StepResult.Continue;
     }
 
