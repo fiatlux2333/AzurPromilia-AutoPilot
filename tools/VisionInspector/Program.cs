@@ -27,7 +27,7 @@ static IEnumerable<string> Inputs(string input)
     else if (Directory.Exists(input))
     {
         foreach (var file in Directory.EnumerateFiles(input).Order(StringComparer.OrdinalIgnoreCase))
-            if (Path.GetExtension(file).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".bmp")
+            if (Path.GetExtension(file).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp")
                 yield return file;
     }
     else yield return input;

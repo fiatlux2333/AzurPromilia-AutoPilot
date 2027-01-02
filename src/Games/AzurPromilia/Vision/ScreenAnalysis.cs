@@ -34,6 +34,29 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         bool farm = false, bool readEgg = true)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
+        IReadOnlyList<TextHit>? fullText = null;
+        if (target == "ap.duel" && rules.Duel.Count > 0)
+        {
+            var layout = DuelBattle.Locate(frame);
+            IReadOnlyList<TextHit>? hand = null;
+            if (layout is { } battle && Shape("dialogClose") == null && !HasPanel(allowCard: true, centered: true))
+            {
+                hand = await ReadArea(frame, pixels, Area("duelHand"), false, token).ConfigureAwait(false);
+                if (!DuelProtected(hand) && DuelWord("duelForfeit", hand) == null)
+                {
+                    var state = DuelBattle.Read(frame, battle, hand, DuelMatches, model?.Invoke(), token);
+                    return Scene("ap.duelBattle") with { Battle = state };
+                }
+            }
+            fullText = await ReadArea(frame, pixels, content, true, token).ConfigureAwait(false);
+            if (fullText.Count == 0 && ocrEngine == "windows")
+                fullText = model?.Invoke()?.Read(pixels, content, token) ?? fullText;
+            // Full-frame OCR can miss a small warning that was legible in the hand crop.
+            if (hand != null) fullText = [.. fullText, .. hand];
+            if (await ReadDuel(fullText, layout != null, token).ConfigureAwait(false) is { } duel) return duel;
+            if (layout != null) hits["modal"] = Area("centerPanel");
+            target = null;
+        }
         bool worldLevel = target == "ap.worldLevel";
         if (worldLevel) target = "ap.map";
         scanSmelt = target is "ap.smelt" or "ap.buildings";
@@ -73,11 +96,11 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         bool mapFastPath = false;
         bool scannedDetails = false;
         bool scannedTeleportArea = false;
-        if (mini is null && !hits.ContainsKey("menuBadge") || popup)
+        if (fullText != null || mini is null && !hits.ContainsKey("menuBadge") || popup)
         {
             // At startup a snowy map can lose both labels in the full-frame OCR pass.
             // Require the same positive map evidence as a subsequent frame.
-            bool mapProbe = worldLevel || previous is "ap.map" or "ap.region" || previous is null && target is null;
+            bool mapProbe = fullText == null && (worldLevel || previous is "ap.map" or "ap.region" || previous is null && target is null);
             if (mini is null && !hits.ContainsKey("menuBadge") && !popup && !isHomeTarget &&
                 mapProbe && !HasPanel(allowCard: true))
             {
@@ -115,7 +138,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             if (!mapFastPath && !localMill)
             {
                 millLabels?.Clear();
-                await RecognizeText("all", token).ConfigureAwait(false);
+                await RecognizeText("all", token, existing: fullText).ConfigureAwait(false);
                 if (target == "ap.title" && mini == null && !popup && !hits.ContainsKey("startJourney"))
                     await RecognizeText("startJourney", token).ConfigureAwait(false);
                 // An empty full-frame read must not prevent a targeted retry of both mill anchors.
@@ -123,7 +146,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                     await RecognizeText("facility", token).ConfigureAwait(false);
             }
         }
-        else if (mini is not null)
+        if (mini is not null && !popup)
         {
             // Stationary probes start only after grounding. The skill HUD is a
             // direct cue; do not run mount OCR between the click and lock star.
@@ -229,10 +252,10 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 if (!hits.ContainsKey("teleportTitle"))
                     await RecognizeText("panelHeader", token, PanelHeaderExtras).ConfigureAwait(false);
             }
-            if (detail != TeleportRead.Options && !hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
+            if (fullText == null && detail != TeleportRead.Options && !hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
                 hits.Remove("transportCost");
         }
-        else if (!hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
+        else if (fullText == null && !hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
             hits.Remove("transportCost");
 
         // A node option and the actual detail header may have identical text.
@@ -313,6 +336,28 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         {
             hits.Remove("flying");
             hits["staleFlightHint"] = hint;
+        }
+        if (fullText != null && overlay == null && page is "ap.world" or "ap.unknown" && !hits.ContainsKey("combat"))
+        {
+            var name = await DuelNpc(fullText, token).ConfigureAwait(false);
+            if (hits.ContainsKey("duelNpc") || hits.ContainsKey("duelGuide"))
+            {
+                hits.Remove("mapView");
+                return Scene("ap.world", layers) with { DuelOpponentName = name };
+            }
+        }
+        if (fullText != null && overlay == null && page is "ap.map" or "ap.region")
+        {
+            var duelEntry = DuelWord("duelMapEntry", fullText);
+            if (duelEntry == null && rules.Duel.TryGetValue("duelMapEntry", out var rule))
+            {
+                var crop = Area(rule.Area);
+                var words = await ReadArea(frame, pixels, crop, false, token).ConfigureAwait(false);
+                duelEntry = DuelWord("duelMapEntry", words);
+                if (duelEntry == null && ocrEngine != "onnx" && model?.Invoke()?.Read(pixels, crop, token) is { } retry)
+                    duelEntry = DuelWord("duelMapEntry", retry);
+            }
+            if (duelEntry != null) hits["duelMapEntry"] = duelEntry.Bounds;
         }
         return Scene(page, layers);
     }
@@ -409,7 +454,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     }
 
     private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null,
-        bool marker = false, bool singlePass = false)
+        bool marker = false, bool singlePass = false, IReadOnlyList<TextHit>? existing = null)
     {
         var area = Area(scope);
         if (area.Width < 2 || area.Height < 2) return;
@@ -417,7 +462,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         bool allowFallback = isHomeTarget
             ? scope is "all" or "homeEntry"
             : scope is not ("rideArea" or "interactArea");
-        var words = await ReadArea(frame, pixels, area, allowFallback, token, singlePass).ConfigureAwait(false);
+        var words = existing ?? await ReadArea(frame, pixels, area, allowFallback, token, singlePass).ConfigureAwait(false);
         if (readChallenges && scope == "details" && rules.Products.TryGetValue("bossDailyChallenges", out var daily))
         {
             challenges = BossChallenges.Read(words, area, daily);
@@ -607,7 +652,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         return null;
     }
 
-    private bool HasPanel(bool allowCard = false)
+    private bool HasPanel(bool allowCard = false, bool centered = false)
     {
         var area = Area("centerPanel");
         if (area.Width < 1 || area.Height < 1) return false;
@@ -620,6 +665,9 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         return contours.Any(line =>
         {
             var rect = Cv2.BoundingRect(line);
+            // A battle hint can be bright and wide but sits beside or below the centre.
+            if (centered && (rect.Left > area.Width / 3 || rect.Right < area.Width * 2 / 3 ||
+                rect.Top > area.Height / 2 || rect.Bottom < area.Height / 2)) return false;
             bool wide = rect.Width > 105 * scale && rect.Height > 34 * scale && rect.Width > 2 * rect.Height;
             bool card = allowCard && rect.Width > 180 * scale && rect.Height > 80 * scale;
             if (!(wide || card) || Cv2.ContourArea(line) <= rect.Width * rect.Height * .63) return false;

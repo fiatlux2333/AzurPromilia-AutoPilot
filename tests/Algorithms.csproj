@@ -62,6 +62,7 @@
     <Compile Include="../src/Games/AzurPromilia/Vision/CodexCards.cs" Link="CodexCards.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/CodexHouses.cs" Link="CodexHouses.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/EggWords.cs" Link="Eggs/EggWords.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Vision/DuelField.cs" Link="DuelField.cs"/>
     <Compile Include="../src/Plugins/EggThief/EggOrder.cs" Link="Eggs/EggOrder.cs"/>
     <Compile Include="../src/Plugins/EggThief/FineApproach.cs" Link="Eggs/FineApproach.cs"/>
     <Compile Include="../src/Plugins/Farm/BossCamp.cs" Link="BossCamp.cs" />

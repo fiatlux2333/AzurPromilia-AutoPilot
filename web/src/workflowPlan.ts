@@ -2,7 +2,7 @@ import type { FarmAxis, FarmOverrides, HomeOptions, Job, PartySlots, Snapshot, S
 import { routesFor } from './routes.ts'
 import catalog from '../../src/Games/AzurPromilia/mapCatalog.json' with { type: 'json' }
 
-export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'home', 'harvest', 'smelt', 'mill', 'hatch', 'dailyChests', 'egg', 'worldLevel', 'shutdown'] as const
+export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'home', 'harvest', 'smelt', 'mill', 'hatch', 'dailyChests', 'egg', 'worldLevel', 'duel', 'shutdown'] as const
 export type Kind = typeof kinds[number]
 export type Rule = { source: string; field: string; op: string; value: string; otherwise?: boolean; or?: boolean }
 export type ModuleLog = { summary: string; warnings: string[]; plugin: string; category: string; stepId: string; status: string; durationMs: number
@@ -12,7 +12,9 @@ export type ModuleLog = { summary: string; warnings: string[]; plugin: string; c
   routeId: string; round: number; repeat: number; jobRound: number; retry: number; startedAt: string; outputs: Record<string, unknown> }
 export type Report = { succeeded: number; failed: number; retries: number; excluded: number; cancelled: number
   recent?: ModuleLog[] }
-export const utilityKinds = ['egg', 'dailyChests', 'home', 'daily', 'mail', 'worldLevel'] as const satisfies readonly Kind[]
+export const utilityKinds = ['egg', 'dailyChests', 'home', 'daily', 'mail', 'worldLevel', 'duel'] as const satisfies readonly Kind[]
+export const duelModes = ['matches', 'win', 'map', 'daily', 'weekly'] as const
+export const defaultDuel = { fill: false, replace: true, claim: false, lossLimit: 2 }
 const regions: { id: string; levelShape?: string; maxLevel?: number }[] = catalog.maps
 export const worldMaps = regions.filter(m => m.levelShape).map(m => m.id)
 export const levelNames = catalog.levels
@@ -22,6 +24,8 @@ export function worldLevels(id?: string) {
 }
 export type Row = {
   community?: Job['community']
+  duelMode?: string
+  duel?: Job['duel']
   sourcePack?: Job['sourcePack']
   targets?: string[]
   home?: Job['home']
@@ -298,7 +302,8 @@ export function row(kind: Kind): Row {
     ...(kind === 'home' && { home: { modules: [], harvest: false, repeat: false, repeatModules: [], seed: { ...defaultSeed }, craft: slots(), cook: slots(), smelt: slots(), textile: slots() } }),
     ...(kind === 'smelt' && { orders: Array.from({length: 12}, () => ({ recipe: -1, quantity: 0 })) }),
     ...(kind === 'worldLevel' && { map: worldMaps[0] }),
-    resume: kind === 'dailyChests', body: [], recipes: [1, 2, 3, 4, 5, 6], high: false, quantity: kind === 'worldLevel' ? 1 : 0, rescan: false }
+    ...(kind === 'duel' && { duelMode: 'matches', duel: { ...defaultDuel } }),
+    resume: kind === 'dailyChests', body: [], recipes: [1, 2, 3, 4, 5, 6], high: false, quantity: kind === 'worldLevel' || kind === 'duel' ? 1 : 0, rescan: false }
 }
 // The tool remembers previous targets, but only the selected map belongs to a workflow row.
 export function switchWorldMap(draft: Row, map: string, levels: Record<string, number> = {}) {
@@ -340,6 +345,7 @@ export function copyRows(rows: Row[]) {
   function clone(r: Row): Row {
     return { ...r, id: ids.get(r.id)!, body: r.body.map(clone), enabled: r.enabled && r.kind !== 'shutdown',
       ...(r.lines && { lines: [...r.lines] }),
+      ...(r.duel && { duel: { ...r.duel } }),
       ...(r.routeIds && { routeIds: [...r.routeIds] }),
       ...(r.farmRoutes && { farmRoutes: [...r.farmRoutes] }),
       ...(r.home && { home: structuredClone(r.home), recipes: [...r.recipes] }),
@@ -373,6 +379,19 @@ export function validAxis(axis: unknown): axis is string[] {
 
 function range(n: number, min: number, max: number) {
   return Number.isInteger(n) && n >= min && n <= max
+}
+
+export function validDuel(mode: string | undefined, quantity: number | undefined, options: Job['duel']) {
+  if (!duelModes.some(m => m === mode) || !range(quantity ?? 0, 1, 99)) return false
+  if (options === undefined) return true
+  return !!options && Object.keys(options).every(key => Object.hasOwn(defaultDuel, key)) &&
+    [options.fill, options.replace, options.claim].every(flag => typeof flag === 'boolean') &&
+    range(options.lossLimit, 1, 9) && (mode === 'map' || !options.claim && options.lossLimit === defaultDuel.lossLimit)
+}
+
+function validDuelRow(r: Row) {
+  return r.rounds === 1 && !r.route && !r.resume && r.intervalSec === undefined && !r.binding &&
+    !Object.keys(r.bindings ?? {}).length && validDuel(r.duelMode, r.quantity, r.duel)
 }
 
 export function validFarmOptions(r: Pick<Job, 'smart' | 'collect' | 'soft' | 'deathRetryCount' | 'axis' | 'delay' | 'cooldown' | 'dwell'>) {
@@ -424,6 +443,7 @@ export function valid(data: Library): boolean {
       (r.kind !== 'egg' || r.rounds === 1 && !r.route && (!r.map || ['sprout-valley', 'felis'].includes(r.map))) &&
       (r.kind !== 'worldLevel' || r.rounds === 1 && !r.route && !r.resume &&
         worldLevels(r.map).includes(r.quantity) && !r.binding && !Object.keys(r.bindings ?? {}).length) &&
+      (r.kind === 'duel' ? validDuelRow(r) : r.duelMode === undefined && r.duel === undefined) &&
       (r.targets === undefined || r.kind === 'egg' && Array.isArray(r.targets) && r.targets.length > 0 &&
         r.targets.length <= 128 && new Set(r.targets).size === r.targets.length && r.targets.every(v => typeof v === 'string' && v.length > 0 && v.length <= 100)) &&
       (r.map === undefined || typeof r.map === 'string') && typeof r.route === 'string' && range(r.repeats, 1, r.kind === 'loop' ? 999 : 99) &&
@@ -553,6 +573,10 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
       }
       case 'mail': case 'daily': jobs.push({ ...base, category: r.kind }); break
       case 'worldLevel': jobs.push({ ...base, plugin: r.kind, category: r.map!, quantity: r.quantity }); break
+      case 'duel':
+        if (!validDuelRow(r)) throw new Error('error.job')
+        jobs.push({ ...base, plugin: r.kind, category: r.duelMode!, quantity: r.quantity, ...(r.duel && { duel: { ...r.duel } }) })
+        break
       case 'home':
         if (!r.home || !r.home.modules.length && !r.rescan && !r.home.harvest) throw new Error('hub.selectModule')
           if (r.home.modules.includes('seed') && r.home.seed && !r.home.seed.add && !r.home.seed.buy) throw new Error('hub.seed.select')
@@ -629,6 +653,8 @@ export function fromJob(job: Job): Row {
     ...(job.sourcePack && { sourcePack: job.sourcePack }),
     ...(kind === 'farm' && job.farmSettings && { sharedFarm: true }),
     ...(kind === 'egg' && { map: job.category, targets: job.targets }),
+    ...(kind === 'duel' && { duelMode: job.category, duel: job.duel ? { ...job.duel } : undefined,
+      ...(job.intervalSec && { intervalSec: job.intervalSec }) }),
     ...((kind === 'worldLevel' || kind === 'dailyChests' && job.category) && { map: job.category }),
     ...(job.home && { home: structuredClone({ ...job.home, seed: job.home.seed ?? undefined }) }),
     ...(job.orders && { orders: job.orders }),
@@ -689,7 +715,7 @@ export function readWorkflow(text: string, plans: Plan[]) {
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'home', 'routeIds', 'lines', 'intervalSec', 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'targets', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'home', 'duelMode', 'duel', 'routeIds', 'lines', 'intervalSec', 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'targets', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   for (const r of all) Reflect.deleteProperty(r, 'hard')
