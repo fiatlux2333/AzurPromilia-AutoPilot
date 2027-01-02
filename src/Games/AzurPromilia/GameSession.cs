@@ -251,6 +251,7 @@ public sealed partial class GameSession : IDisposable
         Spatial.Reset();
         _mapFrame = -1;
         _mapResult = CurrentMap = null;
+        StationCheck = null;
         ClearBossEvidence();
         _party = default;
         _vision.Revival.Reset();
@@ -429,7 +430,8 @@ public sealed partial class GameSession : IDisposable
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
         bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
         bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false,
-        bool stationaryProbe = false, bool insideProduction = false, WorldPoint? approachingBoss = null, bool readEgg = false)
+        bool stationaryProbe = false, bool insideProduction = false, WorldPoint? approachingBoss = null, bool readEgg = false,
+        bool? bossMapDetail = null)
     {
         CombatViewMissing = false;
         BlockedReason = null;
@@ -463,7 +465,8 @@ public sealed partial class GameSession : IDisposable
         }
         if (!pendingCard) _card.Reset();
         MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
-        if (!ReadyFrame(frame, run, position != null) || frame == null) return null;
+        if (!ReadyFrame(frame, run, position != null || bossMapDetail.HasValue) || frame == null) return null;
+        if (bossMapDetail.HasValue && frame.Sequence == _afterFrame) return null;
         long now = run.NowMs;
         bool crestChecked = false;
         if (position?.Teleport is { Locating: false, NextCrestAt: long due } loadingTrip)
@@ -480,11 +483,11 @@ public sealed partial class GameSession : IDisposable
             // Resume full recognition on this same frame, without matching the crest twice.
             crestChecked = true;
         }
-        bool seekMap = readingPin || position?.InMap == true;
+        bool seekMap = readingPin || position?.InMap == true || bossMapDetail.HasValue;
         bool acceptTeleport = readingPin || position?.AwaitingDetail == true;
         string? target = worldLevel ? "ap.worldLevel" : homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
-            readingPin ? TeleportRead.Marker : position?.ReadDetail ?? TeleportRead.None,
+            bossMapDetail == true ? TeleportRead.Challenges : readingPin ? TeleportRead.Marker : position?.ReadDetail ?? TeleportRead.None,
             _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard, farm: _fight, stationaryProbe: stationaryProbe, readEgg: readEgg).ConfigureAwait(false);
         if (millLocal && scene is { Page: "ap.mill", Overlay: null }) MinimumSettleMs = 330;
         CurrentMap = null;
@@ -584,6 +587,16 @@ public sealed partial class GameSession : IDisposable
             WatchParty(frame, scene, run, cancel, scene is { Page: "ap.world", Overlay: null, MiniMap: not null } &&
                 BossBar.SkillHudVisible(frame), false)) return null;
         if (FarmScan?.Invoke(frame, scene, run) == true) return null;
+        if (bossMapDetail.HasValue)
+        {
+            // The read-only counter owns the map. Do not recover the panel as a
+            // stray menu or advance combat while its world clock is paused.
+            if (WatchFind(frame, scene, run, cancel)) return null;
+            if (scene is { Page: "ap.world", Overlay: null } &&
+                WatchParty(frame, scene, run, cancel, scene.MiniMap != null && BossBar.SkillHudVisible(frame),
+                    BossBar.Read(frame, bossSite: true).HasValue)) return null;
+            return scene;
+        }
         if ((fighting || checkParty && !ReturningFromMob) && WatchParty(frame, scene, run, cancel,
             scene is { Page: "ap.world", Overlay: null, MiniMap: not null, Mounted: false } &&
                 BossBar.SkillHudVisible(frame), false)) return null;

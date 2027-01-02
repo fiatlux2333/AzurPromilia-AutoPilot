@@ -1,4 +1,4 @@
-import type { FarmOverrides, HomeOptions, Job, PartySlots, Snapshot, Summary } from './model'
+import type { FarmAxis, FarmOverrides, HomeOptions, Job, PartySlots, Snapshot, Summary } from './model'
 import { routesFor } from './routes.ts'
 import catalog from '../../src/Games/AzurPromilia/mapCatalog.json' with { type: 'json' }
 
@@ -74,12 +74,8 @@ export function skillRecovery(raw?: unknown) {
     e: seconds(rows?.[slot]?.e, 2), r: seconds(rows?.[slot]?.r, 5),
   }]))
 }
-export function farmPreferences(loop: FarmLoop, reset?: 'axis' | 'general'): FarmLoop {
-  // Retired walking switches may still be present in saved queues.
-  const { smart, delay, axis, rotation, shinyAxis, pauseOnFind: oldPause,
-    scan: _scan, refreshSeconds: _refresh, ...general } = loop.settings ?? {}
-  const party = reset === 'axis' ? undefined : loop.party
-  const saved = smart != null && reset !== 'axis'
+export function farmAxis({ smart, delay, axis, rotation }: Partial<FarmAxis> = {}, party?: PartySlots): FarmAxis {
+  const saved = smart != null
   const { dodge_ring: legacyDodge, skill_cooldowns: recovery, ...skills } = rotation ?? {}
   const main = saved ? Number(rotation?.smart_mash_main_char ?? 1) : party?.main ?? 1
   const defaults = { smart_mash_main_s: 18, smart_mash_sub_s: 5, smart_mash_main_char: main, smart_mash_chars: [main],
@@ -87,12 +83,20 @@ export function farmPreferences(loop: FarmLoop, reset?: 'axis' | 'general'): Far
     low_hp_switch: false, auto_f_break: true, auto_ult_switch: false,
     skill_cooldowns: skillRecovery(saved ? recovery : undefined),
     ring_action: !saved ? 'guard' : legacyDodge === true ? 'dodge' : 'off' }
-  const output = saved ? { smart, delay, axis, rotation: { ...defaults, ...skills } }
+  return saved ? { smart, delay: delay ?? 140, ...(axis && { axis }), rotation: { ...defaults, ...skills } }
     : { smart: true, delay: 140, rotation: defaults }
+}
+export function farmPreferences(loop: FarmLoop, reset?: 'axis' | 'general'): FarmLoop {
+  // Retired walking switches may still be present in saved queues.
+  const { smart, delay, axis, rotation, shinyAxis, bossAxis, preferRouteAxis, pauseOnFind: oldPause,
+    scan: _scan, refreshSeconds: _refresh, ...general } = loop.settings ?? {}
+  const output = reset === 'axis' ? farmAxis() : farmAxis({ smart, delay, axis, rotation }, loop.party)
   return { ...(reset === 'general' ? defaultFarmLoop : loop), party: undefined,
     settings: { deathRetryCount: 0, patrolLanding: true, bossVisit: 'dailyVisit', fullSearch: true, verifyTeam: false, ignoreErrors: false,
       findAction: reset !== 'general' && oldPause === true ? 'pause' : 'skip', requireWorld: true, minimapScore: 0,
-      ...(reset === 'general' ? {} : general), ...output, shinyAxis: reset !== 'axis' && !!shinyAxis } }
+      ...(reset === 'general' ? {} : general), ...output, shinyAxis: reset !== 'axis' && !!shinyAxis,
+      ...(reset !== 'axis' && bossAxis && { bossAxis: farmAxis(bossAxis) }),
+      ...(reset !== 'axis' && preferRouteAxis && { preferRouteAxis }) } }
 }
 
 export const farmLoopLimits = {
@@ -112,6 +116,14 @@ export function groundDraft(defaults: Row & { overrideRounds?: boolean }, preset
     rounds: defaults.overrideRounds ? defaults.rounds : preset.rounds, deathRetryCount: preset.deathRetryCount } : defaults
 }
 
+export function readFarmAxis(raw: unknown): FarmAxis | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+  const { smart, delay, axis, rotation } = raw as FarmAxis
+  if (typeof smart !== 'boolean' || !range(delay, 40, 5000) || axis !== undefined && !validAxis(axis)) return
+  return { smart, delay, ...(axis && { axis }),
+    ...(rotation && typeof rotation === 'object' && !Array.isArray(rotation) && { rotation }) }
+}
+
 export function readFarmSettings(raw: unknown): FarmOverrides | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
   const source = raw as FarmOverrides
@@ -120,18 +132,16 @@ export function readFarmSettings(raw: unknown): FarmOverrides | undefined {
   if (typeof source.stationSeconds === 'number' && Number.isInteger(source.stationSeconds) &&
     source.stationSeconds >= 30 && source.stationSeconds <= 86400) out.stationSeconds = source.stationSeconds
   const range = (n: unknown, max: number): n is number => typeof n === 'number' && n >= 0 && n <= max
-  if (typeof source.smart === 'boolean' && range(source.delay, 5000) && Number.isInteger(source.delay) &&
-      source.delay >= 40 && (source.axis === undefined || validAxis(source.axis))) {
-    out.smart = source.smart
-    out.delay = source.delay
-    if (source.axis) out.axis = source.axis
-    if (source.rotation && typeof source.rotation === 'object' && !Array.isArray(source.rotation))
-      out.rotation = source.rotation
+  const normal = readFarmAxis(source)
+  if (normal) {
+    Object.assign(out, normal)
+    const boss = readFarmAxis(source.bossAxis)
+    if (boss) out.bossAxis = boss
   }
   if (source.findAction === 'off' || source.findAction === 'skip' || source.findAction === 'pause')
     out.findAction = source.findAction
   else if (typeof source.pauseOnFind === 'boolean') out.pauseOnFind = source.pauseOnFind
-  for (const key of ['shinyAxis', 'scan', 'patrolLanding', 'requireWorld', 'fullSearch', 'verifyTeam', 'ignoreErrors'] as const)
+  for (const key of ['shinyAxis', 'preferRouteAxis', 'scan', 'patrolLanding', 'requireWorld', 'fullSearch', 'verifyTeam', 'ignoreErrors'] as const)
     if (typeof source[key] === 'boolean') out[key] = source[key]
   if (range(source.minimapScore, 1)) out.minimapScore = source.minimapScore
   if (range(source.refreshSeconds, 180)) out.refreshSeconds = source.refreshSeconds
