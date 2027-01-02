@@ -5,7 +5,8 @@ namespace Apap.Windows;
 
 internal static class MuMuGuard
 {
-    const string MuMu = "MuMuRemoteService", Viewer = "GameViewerService";
+    const string MuMu = "MuMuRemoteService", MuMuGlobal = "MuMuPlayerRemoteService";
+    const string Viewer = "GameViewerService";
 
     static bool Installed(string name)
     {
@@ -19,7 +20,8 @@ internal static class MuMuGuard
         using var parent = Process.GetCurrentProcess();
         // The guard checks service availability; a registry probe cannot establish UU ownership.
         int viewerPid = ViewerConsole.ServerPid(parent.SessionId);
-        if (viewerPid == 0 && !Installed(MuMu)) return await connect(false).ConfigureAwait(false);
+        if (viewerPid == 0 && !Installed(MuMu) && !Installed(MuMuGlobal))
+            return await connect(false).ConfigureAwait(false);
 
         // The independent process owns both stop and restore. It watches the parent as well
         // as the normal release signal, with a final deadline in case the parent hangs.
@@ -52,7 +54,7 @@ internal static class MuMuGuard
                 }
                 try {
                     $services = [System.ServiceProcess.ServiceController]::GetServices()
-                    foreach ($key in '{{MuMu}}','{{Viewer}}') {
+                    foreach ($key in '{{MuMu}}','{{MuMuGlobal}}','{{Viewer}}') {
                         $viewer = $key -eq '{{Viewer}}'
                         if ($viewer -and {{viewerPid}} -eq 0) { continue }
                         $s = $services | Where-Object { $_.ServiceName -eq $key }
@@ -117,7 +119,8 @@ internal static class MuMuGuard
             try
             {
                 release.Set();
-                await guard.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(50)).ConfigureAwait(false);
+                // Both MuMu variants and UU can coexist. Each restore may wait 10s for stop and 10s for start.
+                await guard.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(70)).ConfigureAwait(false);
                 if (guard.ExitCode != 0) throw new IOException(await errors.ConfigureAwait(false));
                 Trace.TraceInformation("Child session service guard released");
             }

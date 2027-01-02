@@ -29,7 +29,7 @@ public sealed class EggReader : IDisposable
 
     public EggPrompt Prompt(Frame frame) => ReadPickup(frame, _icon);
 
-    internal static EggPrompt ReadPickup(Frame frame, Mat icon)
+    internal static EggPrompt ReadPickup(Frame frame, Mat icon, int? targetY = null)
     {
         // Cover two rows above the single-item prompt and three below the two-item prompt.
         const int left = 1148, width = 52, pad = 22;
@@ -61,7 +61,7 @@ public sealed class EggReader : IDisposable
                 Math.Min(matches.Rows, hit.Y + EggPrompt.Pitch / 2 + 1));
             row.SetTo(Scalar.All(0));
         }
-        return EggPrompt.FromIcons(icons[..count]);
+        return targetY is { } y ? EggPrompt.ForRow(icons[..count], y) : EggPrompt.FromIcons(icons[..count]);
     }
 
     private ValueTask<IReadOnlyList<TextHit>> LabelText(Frame frame, PixelRect area, CancellationToken token) =>
@@ -107,10 +107,14 @@ public sealed class EggReader : IDisposable
         return (await ReadLine(frame, center, false, token).ConfigureAwait(false), center);
     }
 
-    public async ValueTask<EggReceipt> Reward(Frame frame, CancellationToken token)
+    public async ValueTask<EggReceipt> Reward(Frame frame, CancellationToken token, EggReceipt? before = null)
     {
         var (card, center) = await ReadCard(frame, token).ConfigureAwait(false);
         var side = Area(frame.Content, 25, 490, 355, 280, true);
+        // Capture both regions for the baseline. A new central card takes priority
+        // over side loot, and an occupied baseline cannot yield a new side receipt.
+        if (before != null && !before.NeedsLootRead(card))
+            return new(card, "", center, side);
         return new(card, await ReadLine(frame, side, true, token).ConfigureAwait(false), center, side);
     }
 

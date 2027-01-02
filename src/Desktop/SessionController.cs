@@ -64,6 +64,12 @@ internal sealed partial class SessionController(string root, string content)
     {
         var shell = _shell = new Shell(this, _local, _remote);
         _app.MainWindow = shell;
+        shell.Deactivated += (_, _) =>
+        {
+            if (_shell != shell) return;
+            _mouseVersion++;
+            _manualMouse?.HandBack();
+        };
         shell.Closing += (_, e) =>
         {
             if (shell == _closingShell) { e.Cancel = true; return; }
@@ -98,6 +104,8 @@ internal sealed partial class SessionController(string root, string content)
 
     public void Pause()
     {
+        _mouseVersion++;
+        _manualMouse?.HandBack();
         _shell?.InvalidatePendingControl();
         _local?.Pause();
         if (_remote != null) _ = PauseAsync(_remote);
@@ -129,6 +137,7 @@ internal sealed partial class SessionController(string root, string content)
     // A failed hide must keep the worker blocked. Retry before the next view or start.
     private async Task RollbackPreview(ChildHost host, SessionRpc worker)
     {
+        CloseMouse();
         if (_preview != Preview.ReadOnly) _preview = Preview.Reserved;
         await host.ViewAsync(0, 0, 0, 0, 0, 0, false, CancellationToken.None);
         if (_preview == Preview.ReadOnly) return;
@@ -154,21 +163,19 @@ internal sealed partial class SessionController(string root, string content)
     private CancellationTokenSource? _placing;
     private int _viewGeneration;
 
-    public async Task ViewAsync(Shell shell, nint parent, int x, int y, int width, int height, bool interactive)
+    public async Task ViewAsync(Shell shell, nint parent, int x, int y, int width, int height, bool interactive,
+        int? takeoverEpoch = null)
     {
-        if (shell == _shell && (width <= 0 || height <= 0))
-        {
-            _viewGeneration++;
-            _placing?.Cancel();
-        }
+        interactive &= width > 0 && height > 0;
+        if (shell == _shell && !interactive && !ReleaseInput(_host)) _preview = Preview.Reserved;
         int generation = _viewGeneration;
+        int mouseVersion = _mouseVersion;
         await _viewGate.WaitAsync();
         try
         {
             if (shell != _shell || _remote is not { } worker || _host is not { } host)
                 throw new DataError("session.disconnected");
             if (generation != _viewGeneration) return;
-            interactive &= width > 0 && height > 0;
             // Reserve before enabling input; release only after the viewer is read-only or gone.
             if (_preview == Preview.Reserved) await RollbackPreview(host, worker);
             if (generation != _viewGeneration) return;
@@ -176,23 +183,43 @@ internal sealed partial class SessionController(string root, string content)
             try
             {
                 bool entering = interactive && _preview is Preview.Initial or Preview.ReadOnly;
+                bool CanEnter() => generation == _viewGeneration && !_lost && _transition == null &&
+                    shell == _shell && shell.IsActive && mouseVersion == _mouseVersion && takeoverEpoch == worker.Epoch;
                 if (entering)
                 {
+                    // A late ResizeObserver notification cannot start a new takeover.
+                    if (takeoverEpoch == null) return;
+                    if (!CanEnter()) throw new DataError("error.cancelled");
                     _preview = Preview.Reserved;
                     await worker.Ask("preview", true);
+                    if (generation != _viewGeneration) return;
+                    if (!CanEnter()) throw new DataError("error.cancelled");
                 }
                 await host.ViewAsync(parent, shell.BrowserHandle, x, y, width, height, interactive, placement.Token,
-                    (detail, failed) => _ = LogPreview(worker, detail, failed));
+                    (detail, failed) => _ = LogPreview(worker, detail, failed), entering ? CanEnter : null);
                 if (entering)
                 {
-                    await worker.Ask("previewReady").WaitAsync(placement.Token);
+                    if (!CanEnter()) throw new DataError("error.cancelled");
+                    ArmMouse(shell, worker, host, parent);
+                    // F12 is already armed while the worker confirms takeover.
+                    // Await the reply even after cancellation to order preview=false.
+                    await worker.Ask("previewReady");
+                    if (generation != _viewGeneration) return;
+                    if (!CanEnter()) throw new DataError("error.cancelled");
                     _preview = Preview.Interactive;
                 }
                 else if (!interactive && _preview is Preview.Initial or Preview.Interactive)
                 {
+                    bool restoreFocus = _preview == Preview.Interactive && width > 0 && height > 0;
                     await worker.Ask("preview", false);
                     _preview = Preview.ReadOnly;
+                    if (restoreFocus && generation == _viewGeneration && shell == _shell) shell.FocusSessionPage();
                 }
+            }
+            catch (OperationCanceledException) when (placement.IsCancellationRequested && generation != _viewGeneration)
+            {
+                // The release or detach request that cancelled this placement
+                // owns the worker rollback. Keep a locked preview on screen.
             }
             catch
             {
@@ -215,6 +242,7 @@ internal sealed partial class SessionController(string root, string content)
         _loss ??= reason;
         _lost = true;
         if (stopped != _remote) _remote?.InterruptSession(false);
+        CloseMouse();
         if (_transition != null) _transition.Cancel();
         else _ = SwitchAsync(false);
     }
@@ -576,13 +604,13 @@ internal sealed partial class SessionController(string root, string content)
                 progress.WindowStartupLocation = WindowStartupLocation.CenterOwner;
                 if (_quitting) progress.Title = progress.Heading.Text = T("exit.title");
             }
+            CloseMouse();
             _shell = null;
             if (!progress.IsVisible && (!_quitting || _closingShell != null)) progress.Show();
             if (_local == null) old.BeginSessionExit();
             if (_host is { } host)
             {
-                _viewGeneration++;
-                _placing?.Cancel();
+                ReleaseInput(host);
                 await _viewGate.WaitAsync();
                 try { await host.ViewAsync(0, 0, 0, 0, 0, 0, false, CancellationToken.None); }
                 catch (Exception ex)

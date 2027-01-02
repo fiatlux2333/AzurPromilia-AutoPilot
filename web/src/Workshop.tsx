@@ -32,7 +32,10 @@ function WorkDetails({ work, busy, change, exportVersion }: {
     const started = performance.now()
     const jobs = await request('playlist', { id })
     let result: WorkflowResult = 'failed'
-    try { result = enqueue(jobs) ? 'ok' : 'memoryOnly' }
+    try {
+      if (jobs.some(job => job.community)) throw new Error('community.flowLocked')
+      result = enqueue(jobs) ? 'ok' : 'memoryOnly'
+    }
     finally { workflowResult(started, result, jobs.length, jobs[0].sourcePack) }
   }
   return <>

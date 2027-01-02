@@ -24,6 +24,8 @@ internal sealed class LineReader : IDisposable
             IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8),
             InterOpNumThreads = 1
         };
+        // Detection and recognition alternate on separate pools, with long gaps between HUD reads.
+        options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
         detector = new InferenceSession(detection, options);
         try { recognizer = new InferenceSession(recognition, options); }
         catch

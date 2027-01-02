@@ -72,6 +72,19 @@ internal static partial class Program
             !fit.SizeStable(1440, 810, 1600, 900, 4100), "client and desktop size changes restart the settling interval");
         ChildPictureDiagnostics();
         var missing = new ChildSlot(2, 0, 0);
+        HashSet<DesktopProcess> prior = [];
+        var old = new DesktopProcess(6, 101, 42);
+        Check(old.Check(prior, true) && old.Check(prior, false), "an unrelated pre-existing process may remain");
+        Check(!new DesktopProcess(6, 101, 43).Check(prior, false), "PID reuse cannot bypass cleanup");
+        Check(!new DesktopProcess(7, 101, 42).Check(prior, false) &&
+            !new DesktopProcess(6, 102, 42).Check(prior, false),
+            "neither a different session nor a new PID can reuse a prior identity");
+        var unreadable = new DesktopProcess(11, 102, 0);
+        Check(unreadable.Check(prior, true) && !unreadable.Check(prior, false),
+            "unreadable creation time permits startup but cannot confirm exit");
+        Check(!new DesktopProcess(11, 102, 32).Check(prior, false) &&
+            !new DesktopProcess(6, 101, 0).Check(prior, false),
+            "a process must be identifiable both before connection and at cleanup");
         Check(missing.Recheck(uint.MaxValue, missing) == null && missing.Recheck(3, missing) == "session.slotChanging" &&
             missing.Recheck(2, missing) == "session.staleSlot", "the last slot read supersedes old enumerations");
         Check(missing.Reason(missing) == "session.staleSlot" && missing.Reason(null) == "session.slotChanging" &&

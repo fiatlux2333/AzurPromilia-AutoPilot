@@ -7,13 +7,14 @@ public sealed record NestPlan(int Number, int[] Seconds, int Scroll, DateTimeOff
 
 public sealed record BuildingPosition(string Kind, int Number, int Scroll, DateTimeOffset? LastSeen = null);
 
-public sealed record HomeVisit(string Module, int Number, DateTimeOffset At, Job Job, bool Estimated);
+public sealed record HomeVisit(string Module, int Number, DateTimeOffset At, Job Job, bool Estimated, bool Retry = false);
 
 public sealed record HomeIndex(int Mill = 0, DateTimeOffset Scanned = default, NestPlan[]? Nests = null,
     int MillScroll = 0, DateTimeOffset MillChecked = default,
     BuildingPosition[]? Buildings = null, DateTimeOffset BuildingsChecked = default,
     string? SmeltCandidates = null, DateTimeOffset SmeltVerified = default, HomeVisit[]? Visits = null,
-    DateOnly? SeedDay = null, DateTimeOffset? SeedAdded = null, DateOnly? SeedPurchaseDay = null);
+    DateOnly? SeedDay = null, DateTimeOffset? SeedAdded = null, DateOnly? SeedPurchaseDay = null,
+    HomeVisit[]? CommunityVisits = null);
 
 // Accessed under the workbench control lock. A stopped worker must not re-arm a visit.
 public sealed class HomeAlarm
@@ -26,7 +27,9 @@ public sealed class HomeAlarm
     private int GroupEnd(int start)
     {
         int end = start;
-        while (end + 1 < Visits.Length && Visits[end + 1].At - Visits[start].At <= TimeSpan.FromMinutes(5)) end++;
+        var window = Visits[start].Retry ? TimeSpan.Zero : TimeSpan.FromMinutes(5);
+        while (end + 1 < Visits.Length && Visits[end + 1].Retry == Visits[start].Retry &&
+            Visits[end + 1].At - Visits[start].At <= window) end++;
         return end;
     }
 
@@ -36,16 +39,54 @@ public sealed class HomeAlarm
         _lastGroup = _rotationUntil = default;
     }
 
-    public void ApplyOptions(long generation, HomeOptions options)
+    // Evaluate approvals on the immutable array outside the control lock.
+    public static HomeVisit[] ApprovedVisits(HomeVisit[] visits, Func<Job, bool> approved)
+    {
+        if (!visits.Any(v => v.Job.Community != null)) return visits;
+        // Each binding has one approval even when several buildings share it.
+        var revoked = visits.Where(v => v.Job.Community != null).DistinctBy(v => v.Job.Community)
+            .Where(v => !approved(v.Job)).Select(v => v.Job.Community).ToHashSet();
+        return revoked.Count == 0 ? visits : visits.Where(v => !revoked.Contains(v.Job.Community)).ToArray();
+    }
+
+    public bool TryPrune(long generation, HomeVisit[] snapshot, HomeVisit[] kept)
+    {
+        if (generation != _generation || snapshot != Visits) return false;
+        if (kept != snapshot)
+        {
+            Visits = kept;
+            _lastGroup = _rotationUntil = default;
+        }
+        return true;
+    }
+
+    public void ApplyOptions(long generation, HomeOptions options, CommunityBinding? community = null)
     {
         if (generation != _generation || Visits.Length == 0) return;
-        Visits = Visits.Where(v => !options.Modules.Contains(v.Module) || options.Repeats(v.Module)).ToArray();
+        Visits = Visits.Where(v => v.Job.Community != community ||
+            !options.Modules.Contains(v.Module) || options.Repeats(v.Module)).ToArray();
     }
     public void Schedule(long generation, HomeVisit visit)
     {
         if (generation != _generation || visit.Number <= 0 || visit.Job.Home?.Repeats(visit.Module) != true) return;
-        var others = Visits.Where(v => v.Module != visit.Module || v.Number != visit.Number);
+        var others = Visits.Where(v => v.Job.Community != visit.Job.Community ||
+            v.Module != visit.Module || v.Number != visit.Number);
         Visits = visit.At == default ? others.ToArray() : others.Append(visit).OrderBy(v => v.At).ToArray();
+    }
+
+    public HomeVisit[] Pending(string module, CommunityBinding? community) =>
+        Visits.Where(v => v.Module == module && v.Job.Community == community).ToArray();
+
+    // Only defer the original due records. A successful reading may already have
+    // removed or replaced some siblings, even if the whole visit was partial.
+    public bool Defer(long generation, HomeVisit[] attempted, DateTimeOffset now)
+    {
+        if (generation != _generation) return false;
+        bool Failed(HomeVisit v) => v.At <= now && attempted.Any(original => ReferenceEquals(original, v));
+        if (!Visits.Any(Failed)) return false;
+        Visits = Visits.Select(v => Failed(v)
+            ? v with { At = now.AddMinutes(5), Estimated = true, Retry = true } : v).OrderBy(v => v.At).ToArray();
+        return true;
     }
 
     // If the first group stays overdue, give the other ready groups a turn. Freeze the
@@ -75,12 +116,17 @@ public sealed class HomeAlarm
         var (start, end) = SelectGroup(firstEnd, now);
         _lastGroup = Visits[end].At;
         var due = Visits[start..(end + 1)];
-        var nests = due.Where(v => v.Module == "hatch").Select(v => v.Number).Distinct().ToArray();
-        return due.Where(v => v.Module != "hatch" || v.Number == nests[0]).Select(v => v.Job with
-        {
-            Building = v.Number, Rounds = 1, Rescan = false,
-            VisitNests = v.Module == "hatch" ? nests : null,
-            Home = v.Job.Home! with { Modules = [v.Module], Harvest = false } }).ToArray();
+        return due.GroupBy(v => (v.Job.Community, v.Module, Building: v.Module == "hatch" ? 0 : v.Number))
+            .Select(group =>
+            {
+                var v = group.First();
+                return v.Job with
+                {
+                    Building = v.Number, Rounds = 1, Rescan = false,
+                    VisitNests = v.Module == "hatch" ? group.Select(n => n.Number).Distinct().ToArray() : null,
+                    Home = v.Job.Home! with { Modules = [v.Module], Harvest = false }
+                };
+            }).ToArray();
     }
     public long Generation => _generation;
     public long NewRun() => ++_generation;

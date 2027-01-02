@@ -11,6 +11,14 @@ try {
     foreach ($line in Get-Content "$PSScriptRoot/ChildHost.sources.sha256") {
         $name = $line.Substring(66)
         Copy-Item -LiteralPath (Join-Path $Repository $name) -Destination $build
+    }
+    # Accept an unmodified next.3 source distribution as well as the final
+    # next.7 tree. Only the verified post-patch sources can reach the SDK.
+    if ((Get-FileHash "$build/Host.csproj").Hash -eq 'A337D48314C7840E261A454ECCA03E0B09BCC1AD86B8082EF475E89FE7E5CE02') {
+        git -C $build -c core.autocrlf=false apply --no-index --unidiff-zero -p2 "$PSScriptRoot/ChildHost.mouse.patch"
+    }
+    foreach ($line in Get-Content "$PSScriptRoot/ChildHost.sources.sha256") {
+        $name = $line.Substring(66)
         if ((Get-FileHash -LiteralPath "$build/$name").Hash -ne $line.Substring(0,64)) { throw "Unexpected host source: $name" }
     }
     if ((Get-FileHash "$build/SessionCompatibility.cs").Hash -ne (Get-FileHash "$PSScriptRoot/../src/Windows/SessionCompatibility.cs").Hash) {

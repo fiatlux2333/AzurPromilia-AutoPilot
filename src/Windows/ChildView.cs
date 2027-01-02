@@ -12,6 +12,7 @@ internal sealed class ChildView
     readonly nint form, panel, control, frame;
     nint previousFocus;
     public bool Interactive { get; private set; }
+    public nint InputWindow => control;
     public nint Parent { get; }
     public nint Browser { get; }
     bool clipped;
@@ -145,22 +146,26 @@ internal sealed class ChildView
 
     bool InPanel(nint window) => window == panel || IsChild(panel, window);
 
-    void LockInput()
+    internal void LockInput()
     {
+        Require(WindowTarget.IsOriginal(panel, pid));
         // Reparenting joins the two input queues. A drag may still have capture
         // in an RDP descendant even when the panel itself gets WM_CANCELMODE.
         nint capture = GetCapture();
+        bool cancelled = true;
         if (InPanel(capture))
         {
-            Require(SendMessageTimeoutW(capture, 0x001F, 0, 0, 2, 500, out _) != 0); // WM_CANCELMODE
+            cancelled = SendMessageTimeoutW(capture, 0x001F, 0, 0, 2, 500, out _) != 0; // WM_CANCELMODE
             if (InPanel(GetCapture())) ReleaseCapture();
         }
         if (InPanel(GetFocus()))
             SetFocus(IsChild(Parent, previousFocus) && IsWindowEnabled(previousFocus) ? previousFocus : Parent);
         EnableWindow(panel, false);
         if (WindowTarget.IsOriginal(control, pid)) EnableWindow(control, false);
+        Require(!IsWindowEnabled(panel) && (!WindowTarget.IsOriginal(control, pid) || !IsWindowEnabled(control)) &&
+            !InPanel(GetFocus()) && !InPanel(GetCapture()));
         Interactive = false;
-        Require(!IsWindowEnabled(panel) && !InPanel(GetFocus()) && !InPanel(GetCapture()));
+        if (!cancelled) System.Diagnostics.Trace.TraceWarning("RDP drag cancellation timed out after input was disabled");
     }
 
     public void Restore()

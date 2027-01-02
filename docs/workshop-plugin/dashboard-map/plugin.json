@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "capabilities": ["state.write", "map.layer", "codex.read"],
+  "view": {
+    "source": "dashboard",
+    "tabs": [
+      {"label":"分段跟飞","blocks":[
+        {"key":"guide","kind":"note","label":"演示数据","text":"这些点只演示图层格式，未实测。勾选并保存后，打开地图增强的小地图。线路之间留空表示断点。"},
+        {"key":"segments","kind":"map","label":"新芽山谷"},
+        {"key":"done","kind":"checklist","label":"已核对","choices":["第一段","支线","搜索区"]}
+      ]},
+      {"label":"图鉴与计划","blocks":[
+        {"key":"watch","kind":"codex","label":"本地关注清单"},
+        {"key":"plan","kind":"queue","label":"核对顺序","choices":["检查图鉴","核对地图","记录缺口"]},
+        {"key":"goal","kind":"number","label":"本周目标","min":1,"max":50,"initial":5},
+        {"key":"period","kind":"select","label":"时段","choices":["白天","夜间"],"initial":0},
+        {"key":"extra","kind":"toggle","label":"需要回头核对","initial":false},
+        {"key":"remark","kind":"text","label":"备注","initial":""},
+        {"key":"legend","kind":"table","label":"图例","columns":["颜色","用途"],"rows":[["蓝","第一段"],["橙","支线"],["绿","搜索范围"]]}
+      ]}
+    ],
+    "layers": [
+      {"id":"first","label":"第一段","mapId":"sprout-valley","mapVersion":"1","color":"#3182CE","kind":"line","points":[[961,558],[966,565],[976,567]]},
+      {"id":"branch","label":"支线","mapId":"sprout-valley","mapVersion":"1","color":"#F08B28","kind":"line","points":[[966,565],[961,579]]},
+      {"id":"ends","label":"落点","mapId":"sprout-valley","mapVersion":"1","color":"#884CC2","kind":"pins","points":[[976,567],[961,579]]},
+      {"id":"search","label":"搜索区","mapId":"sprout-valley","mapVersion":"1","color":"#26975C","kind":"area","points":[[979,561],[992,570],[986,581],[976,567]]}
+    ]
+  }
+}

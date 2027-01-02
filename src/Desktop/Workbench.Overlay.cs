@@ -59,7 +59,7 @@ internal sealed record OverlaySample(long Window, long Capture, int Width, int H
     IReadOnlyDictionary<string, System.Windows.Media.Imaging.BitmapSource>? Icons = null, WorldPoint? TerrainCenter = null,
     WorldPoint[]? CombatStops = null, OverlayPin[]? CapturePins = null, OverlayPin? Nearest = null, bool PreferTeleport = false,
     string MapId = "", long Gesture = 0, WorldPoint[]? RejoinAreas = null, HashSet<string>? WikiMarks = null,
-    bool Japanese = false, (KiboMap Map, AtlasInfo Atlas, string? File)? Eggs = null);
+    bool Japanese = false, (KiboMap Map, AtlasInfo Atlas, string? File)? Eggs = null, AtlasInfo? Atlas = null);
 
 internal sealed partial class Workbench
 {
@@ -104,6 +104,7 @@ internal sealed partial class Workbench
     private volatile string _overlayStatus = "";
     private string OverlayFile => Path.Combine(_root, "map-overlay.json");
     internal OverlayOptions DisplayOptions => _overlayOptions;
+    internal CommunityLayer[] CommunityLayers => _communityLayers;
     internal OverlaySample? Sample => _sample;
     internal long Capture => _device.Status.CaptureId;
     internal bool Automating => _engine.Active || CodexActive;
@@ -571,7 +572,7 @@ internal sealed partial class Workbench
                         frame.Content, frame.Source, view, terrain, pins, options, show && options.Planned ? plan : null, show ? path : null,
                         show && options.Planned ? run.Live.Target : null, icons, terrain == null ? null : terrainCache.Center,
                         show && shiny && options.Planned ? combatStops : null, capturePins, nearest,
-                        nearest != null && nearest.PreferTeleport(view!.Player!.Value, display.Teleports, display.Atlas.MetersPerPixel), display.Atlas.Id, gesture, display.Atlas.Id == id ? areas : null, done, japanese, receiptScope);
+                        nearest != null && nearest.PreferTeleport(view!.Player!.Value, display.Teleports, display.Atlas.MetersPerPixel), display.Atlas.Id, gesture, display.Atlas.Id == id ? areas : null, done, japanese, receiptScope, display.Atlas);
                     if (previous != next)
                     {
                         lock (_control)

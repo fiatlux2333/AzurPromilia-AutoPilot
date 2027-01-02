@@ -1,4 +1,5 @@
 import { HomeSettings } from './HomeSettings'
+import { DuelSettings, duelSummary } from './DuelSettings'
 import { FarmOptions } from './FarmOptions'
 import { useEffect, useState } from 'react'
 import { request } from './bridge'
@@ -11,9 +12,9 @@ import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
 import { Dialog } from './ui'
 import { farmLoopSummary, WorkflowLoop, WorkflowRoutes } from './WorkflowRoutes'
-import { copy, fixedRoutes, insert, levelNames, packLabel, revisitModules, routeIssue, utilityKinds, workflowSelection, worldLevels, worldMaps, type Row } from './workflowPlan'
+import { copy, flatten, fixedRoutes, insert, levelNames, packLabel, revisitModules, routeIssue, utilityKinds, workflowSelection, worldLevels, worldMaps, type Row } from './workflowPlan'
 
-export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, home: Factory, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, egg: Egg, dailyChests: Package, worldLevel: MapPinned, shutdown: Power }
+export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, home: Factory, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, egg: Egg, dailyChests: Package, worldLevel: MapPinned, duel: Swords, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
   editTask: (item: Row) => void
@@ -60,6 +61,10 @@ export function WorkflowTaskDialog({ item, adding, close, save }: {
   </Dialog>
 }
 
+function millSummary(r: Row) {
+  return r.community && r.home?.modules.includes('mill') ? t('recipe.' + r.recipes[0]) + ' × ' + r.quantity : ''
+}
+
 export function Settings({ r, patch, direct, compact, startOne, configuring, editTask, chest }: {
   direct?: boolean; compact?: boolean; r: Row; patch: (edit: Partial<Row>) => void; startOne?: (item: Row) => void
   configuring?: boolean; editTask?: (item: Row) => void; chest?: DailyChestsPlan | null
@@ -82,6 +87,10 @@ export function Settings({ r, patch, direct, compact, startOne, configuring, edi
   function check(field: 'skip' | 'confirm' | 'resume' | 'high' | 'rescan' | 'autoVisit', key: string) {
     return <label><input type="checkbox" checked={!!r[field]} onChange={() => patch({ [field]: !r[field] })} />{t(key)}</label>
   }
+  if (r.community) return <>
+    <small>{[t('community.flowReadonly'), r.community.id, r.community.version, r.community.plan, millSummary(r)].filter(Boolean).join(' · ')}</small>
+    {check('skip', 'wf.skip')}
+  </>
   if (r.kind === 'shutdown') return <>{number('seconds', 15, 300, 'wf.powerDelay')}<small>{t('wf.powerHint')}</small></>
   if (routeTask && !r.sourcePack && !configuring) {
     const lines = workflowSelection(r, page.catalog, page.checked)
@@ -103,6 +112,7 @@ export function Settings({ r, patch, direct, compact, startOne, configuring, edi
     {number('repeats', 1, loop ? 999 : 99, loop ? 'wf.loopRounds' : 'wf.repeats')}
     {number('gap', 0, 3600, loop ? 'wf.loopGap' : 'wf.gap')}
     {!loop && check('skip', 'wf.skip')}
+    {r.kind === 'duel' && <small className="duel-schedule">{t('duel.schedule')}{t(r.skip ? 'duel.schedule.skip' : 'duel.schedule.stop')}</small>}
   </>
   return <>
     {routeTask && !r.sourcePack && <><WorkflowRoutes r={r} patch={patch} /><WorkflowLoop r={r} patch={patch} number={number} /></>}
@@ -162,7 +172,8 @@ export function Settings({ r, patch, direct, compact, startOne, configuring, edi
         {worldLevels(r.map).map(n => <option key={n} value={n}>{levelNames[n - 1]}</option>)}
       </select></label>
     </>}
-    {r.kind !== 'egg' && r.kind !== 'worldLevel' && !r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
+    {r.kind === 'duel' && <DuelSettings r={r} patch={patch} number={number} compact={compact} />}
+    {r.kind !== 'egg' && r.kind !== 'worldLevel' && r.kind !== 'duel' && !r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
     {direct ? null : compact || configuring && r.kind !== 'wait' && r.loopSource !== 'workflow' ? <details className="wf-schedule">
       <summary>{r.repeats === 1 && !r.gap && !r.skip ? t(configuring ? 'wf.repeatStep' : 'tools.advanced') :
@@ -202,11 +213,12 @@ export function WorkflowRows(props: Props) {
       : r.kind === 'patrol' || r.kind === 'farm_shiny' ? routeSummary()
       : r.kind === 'egg' ? mapName(r.map || 'sprout-valley') + ' · ' + (r.targets ? t('egg.fixed', { n: r.targets.length }) : t('egg.auto'))
       : r.kind === 'worldLevel' ? mapName(r.map) + ' · ' + levelNames[r.quantity - 1]
+      : r.kind === 'duel' ? duelSummary(r)
       : r.kind === 'dailyChests' ? [r.map ? mapName(chestMap) : t('wf.activeMap'),
         chests[chestMap ?? '']?.segments.find(s => s.id === r.route)?.title || r.route || t('dailyChests.all')].join(' · ')
       : r.kind === 'home' ? [r.rescan && t('hub.scan'), r.home?.harvest && t('hub.harvest'),
         ...r.home?.modules.map(m => t('hub.' + m) + (revisitModules(r.home!).includes(m) ? ` (${t('hub.repeat')})` : '')) ?? []].filter(Boolean).join(' · ') : ''
-    return [detail, r.kind !== 'patrol' && r.kind !== 'farm_shiny' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
+    return [detail, millSummary(r), r.kind !== 'patrol' && r.kind !== 'farm_shiny' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
       r.gap > 0 && t('wf.interval', { n: r.gap }), r.skip && t('wf.skip'), packLabel(r.sourcePack)].filter(Boolean).join(' · ')
   }
   return <div data-sort-list="" className="wf-list">{list.map((r, i) => {
@@ -224,7 +236,7 @@ export function WorkflowRows(props: Props) {
             onNest={loop || out ? undefined : target => set(insert(list.filter(s => s !== r), r, list[target].id))} />}
         <input type="checkbox" checked={r.enabled} disabled={locked} aria-label={t('wf.enable', { n: i + 1 })} onChange={() => patch({ enabled: !r.enabled })} />
         <button className="wf-summary" aria-expanded={shown} style={{ opacity: r.enabled ? 1 : .5 }} onClick={() => toggle(r.id)}>
-          <Glyph /><b>{title}</b><small title={text}>{text}</small><ChevronDown />
+          <Glyph /><b>{title}</b><small className={r.kind === 'duel' ? 'duel-summary' : undefined} title={text}>{text}</small><ChevronDown />
         </button>
       </div>
       {shown && <fieldset disabled={locked}>
@@ -241,7 +253,7 @@ export function WorkflowRows(props: Props) {
           {!power && <>
             <button disabled={!i} title={t('wf.previous')} onClick={() => move(i, i - 1)}><ArrowUp /></button>
             <button disabled={i === count - 1} title={t('wf.next')} onClick={() => move(i, i + 1)}><ArrowDown /></button>
-            <button title={t('wf.duplicate')} onClick={() => set([...list.slice(0, i + 1), copy(r), ...list.slice(i + 1)])}><Copy /></button>
+            <button disabled={flatten([r]).some(item => item.community)} title={t('wf.duplicate')} onClick={() => set([...list.slice(0, i + 1), copy(r), ...list.slice(i + 1)])}><Copy /></button>
           </>}
           <button title={t(loop ? 'wf.dissolve' : 'common.delete')} onClick={() => set(list.flatMap(s => s === r ? branch ? [] : r.body : [s]))}>
             <Trash2 />{loop && t('wf.dissolve')}</button>

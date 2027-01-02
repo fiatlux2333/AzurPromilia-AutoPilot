@@ -130,6 +130,6 @@ public sealed partial class GameDevice
         uint flags, uint timeout, out nuint result);
     [DllImport("kernel32.dll")] private static extern uint WaitForSingleObject(SafeProcessHandle process, uint ms);
     [DllImport("kernel32.dll")]
-    private static extern bool GetProcessTimes(SafeProcessHandle process, out long created, out long exited,
+    internal static extern bool GetProcessTimes(SafeProcessHandle process, out long created, out long exited,
         out long kernel, out long user);
 }

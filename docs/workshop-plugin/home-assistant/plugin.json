@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 2,
+  "capabilities": ["state.write", "workflow.add", "task.home", "home.revisit"],
+  "view": {
+    "source": "dashboard",
+    "tabs": [
+      {
+        "label": "家园准备",
+        "blocks": [
+          {"key": "supplies", "kind": "checklist", "label": "开始前核对", "choices": ["已备好金麦", "已核对星结卡余量", "已确认孵蛋回访安排"]},
+          {"key": "notice", "kind": "note", "label": "消耗与回访", "text": "每孵一颗蛋消耗一张星结卡。孵蛋可自动回访，磨坊只运行一轮。勾选清单不会添加或启动任务。"}
+        ]
+      }
+    ],
+    "layers": []
+  },
+  "plans": [
+    {"id": "mill", "label": "磨坊生产金麦面粉（每槽 1 份，不回访）", "op": "task.home", "module": "mill", "recipe": 1, "quantity": 1, "revisit": false},
+    {"id": "hatch", "label": "孵蛋并允许自动回访", "op": "task.home", "module": "hatch", "revisit": true}
+  ]
+}

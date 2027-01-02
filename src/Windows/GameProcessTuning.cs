@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Apap.Core;
 using Microsoft.Win32.SafeHandles;
@@ -23,6 +24,21 @@ public sealed class GameProcessTuning : IDisposable
     {
         _log = log;
         _timer = new(_ => Tick(), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    // The temporary scheduled task starts below normal. Correct that inheritance before launching the game.
+    public void NormalizeWorkerPriority()
+    {
+        try
+        {
+            using var worker = Process.GetCurrentProcess();
+            if (worker.PriorityClass == ProcessPriorityClass.BelowNormal)
+                worker.PriorityClass = ProcessPriorityClass.Normal;
+        }
+        catch (Win32Exception error)
+        {
+            _log.Add("session.event", $"Worker.priority {RecentLog.ExceptionDetail(error)}", true);
+        }
     }
 
     public void Configure(DeviceOptions target, bool affinity, string? priority)

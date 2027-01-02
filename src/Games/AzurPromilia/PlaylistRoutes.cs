@@ -20,7 +20,8 @@ internal static class PlaylistRoutes
     }, bind);
 
     // A batch owns its ordered lines, even when an older client left an unrelated routeId.
-    private static Job Remap(Job job, Func<string, string> bind) => job.Plugin switch
+    private static Job Remap(Job job, Func<string, string> bind) => job.Community != null
+        ? throw new DataError("community.permission") : job.Plugin switch
     {
         RoutePurpose.FarmShiny when job.Lines != null => job with { Lines = [.. job.Lines.Select(bind)] },
         RoutePurpose.Patrol or "farm" => job with { RouteId = bind(job.RouteId) },
@@ -48,6 +49,7 @@ internal static class PlaylistRoutes
         HashSet<string> maps = [];
         foreach (var job in jobs)
         {
+            if (job.Community != null) throw new DataError("community.permission");
             string? map = null;
             foreach (string id in RoutePurpose.Named(job))
             {

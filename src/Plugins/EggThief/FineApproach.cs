@@ -75,6 +75,17 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
     internal static bool CanDescend(double error, bool narrow, bool inZone) =>
         error <= (narrow ? .65 : 1.10) || inZone;
 
+    // Only descend here. The fresh hover fixes still decide whether to dismount.
+    internal static bool FinishDescent(double error, bool narrow, int steps, bool ending, bool reliable) =>
+        reliable && (ending || steps >= 6 && narrow && error <= .80) && error <= (narrow ? .95 : 1.5);
+
+    // A direct site can still be searched on foot. Never use a remote or ambiguous
+    // fix as a reason to drop, even on the last step.
+    internal static double FootRange(bool narrow) => narrow ? .80 : 1.25;
+
+    internal static bool TryOnFoot(double error, bool narrow, bool ending, bool reliable) =>
+        ending && reliable && error <= FootRange(narrow);
+
     internal static bool AtCore(double error, bool reliable) => error <= (reliable ? .40 : .32);
 
     internal WorldPoint LineUp(WorldPoint here, WorldPoint nest, double? inbound)
@@ -85,6 +96,14 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         // target or reverse tap to manufacture a gap once we are close.
         return ahead - Gap > Math.Abs(side)
             ? Geometry.Offset(nest, axis + 180, Gap * atlas.UnitsPerMeter) : nest;
+    }
+
+    // Shorten the final high-altitude pulse along the measured approach, even after
+    // a bend. Aiming at the centre here can spend the entire dismount allowance.
+    internal WorldPoint DescentAim(WorldPoint here, WorldPoint nest)
+    {
+        double distance = atlas.DistanceMeters(here, nest);
+        return distance > DismountShift ? Geometry.Lerp(nest, here, DismountShift / distance) : nest;
     }
 
     // A repeated XY hands off to Center before descent. A horizontal finish hands
@@ -131,6 +150,10 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         ["backward"], ["backward", "left"], ["left"], ["forward", "left"]
     ];
     private double _rate = airborne ? 7.5 : 4;
+    private WorldPoint? _shortStart;
+    private int _shortMs;
+    private double? _shortHeading;
+    private double _shortGain = 1;
     private int _lastMs;
     private double _axis;
     private double? _observedCamera;
@@ -141,7 +164,7 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
 
     public WorldPoint? Stable(WorldPoint p, long time, double spread, double? heading = null)
     {
-        if (_window.TryPeek(out var first) && time - first.Time > 1250) _window.Clear();
+        if (_window.TryPeek(out var first) && time - first.Time > 1250) Clear();
         _window.Enqueue((p, time, heading));
         if (_window.Count > 3) _window.Dequeue();
         if (_window.Count != 3 || time - _window.Peek().Time < 85) return null;
@@ -151,6 +174,18 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         if (_last is { } start)
         {
             double meters = atlas.DistanceMeters(start, center);
+            if (_shortStart is { } origin && _shortHeading is double axis)
+            {
+                double moved = atlas.DistanceMeters(origin, center);
+                if (meters > .24 || moved > .6 || _shortMs > 400) ResetShortRun();
+                else if (_shortMs > 110 && moved >= .12)
+                {
+                    double turn = Geometry.Turn(axis, Geometry.Bearing(origin, center));
+                    _shortGain = Math.Abs(turn) <= 25 ? Math.Clamp(_rate * _shortMs / (1000 * moved), 1, 1.5) : 1;
+                    _shortStart = null;
+                    _shortMs = 0;
+                }
+            }
             if (meters is > .24 and < 4)
             {
                 _rate = .6 * _rate + .4 * Math.Clamp(1000 * meters / _lastMs, 2, airborne ? 18 : 9);
@@ -167,7 +202,19 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         return center;
     }
 
-    public void Clear() => _window.Clear();
+    private void ResetShortRun()
+    {
+        _shortStart = null;
+        _shortHeading = null;
+        _shortMs = 0;
+        _shortGain = 1;
+    }
+
+    public void Clear()
+    {
+        _window.Clear();
+        ResetShortRun();
+    }
 
     // Near the centre a small position error can reverse the bearing. Keep the blind
     // fallback there, but give a clearly misaligned character a chance to turn first.
@@ -176,6 +223,11 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         if (distance < .18 || heading is null) return distance <= .35;
         return distance <= 1.25 && Math.Abs(Geometry.Turn(heading.Value, bearing)) <= (distance <= .35 ? 60 : 35);
     }
+
+    // A rear target needs a camera turn first. Finish that turn before tapping
+    // forward, but keep the original key fallback when the turn budget runs out.
+    internal static bool ReadyForLandingTap(double? yaw, int turns, bool timeToTurn) =>
+        !timeToTurn || turns >= 4 || yaw is double angle && Math.Abs(angle) <= (turns == 0 ? 90 : 30);
 
     // The arrow says whether to turn. Movement keys are relative to the camera.
     internal static string[]? LandingKeys(double distance, double bearing, double latestBearing,
@@ -288,6 +340,21 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         return StableArrow(_window.ElementAt(1).Heading, latest.Heading, null, null);
     }
 
+    // Both fixes must predict a safe touchdown. Off the inbound line a small
+    // overrun is preferable to another pulse that would push us past the nest.
+    internal bool ForwardLanding(WorldPoint here, WorldPoint latest, WorldPoint nest, double heading,
+        bool narrow, bool allowNear = false)
+    {
+        double radius = allowNear ? (narrow ? .32 : .38) : (narrow ? .24 : .32);
+        bool Safe(WorldPoint at)
+        {
+            double distance = atlas.DistanceMeters(at, nest);
+            var hit = Landing(distance, Geometry.Bearing(at, nest), heading);
+            return distance <= .75 && hit.Ahead >= (allowNear ? -.10 : 0) && hit.Error <= radius;
+        }
+        return airborne && Safe(here) && Safe(latest);
+    }
+
     // Already inside the preferred gap. Another W would carry the rider even farther past the nest.
     // Require a tighter landing radius on both the median and the latest fix.
     internal bool CloseLanding(WorldPoint here, WorldPoint latest, WorldPoint nest, double heading)
@@ -319,7 +386,7 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         => Apply(position, Plan(position, target, camera, attempt, narrow, reliableView));
 
     internal (int Eighth, int Ms, double? Facing) Plan(WorldPoint position, WorldPoint target, double? camera,
-        int attempt, bool narrow, bool reliableView)
+        int attempt, bool narrow, bool reliableView, bool scaleShort = false)
     {
         double distance = atlas.DistanceMeters(position, target);
         double? facing = reliableView && camera.HasValue ? camera : _observedCamera ?? camera;
@@ -334,6 +401,10 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         if (search) eighth = 4;
         int ms = close ? (narrow ? 30 : 40) : probe ? (narrow ? 45 : 65) :
             (int)Math.Clamp(720 * distance / _rate, narrow ? 32 : 45, airborne ? 260 : narrow ? 90 : 185);
+        // Only lengthen measured short forward pulses, outside the final gap.
+        if (scaleShort && airborne && reliableView && eighth == 0 && distance > .32 && ms <= 100 &&
+            _shortHeading is double axis && facing is double view && Math.Abs(Geometry.Turn(axis, view)) <= 12)
+            ms = Math.Min(110, (int)Math.Round(ms * _shortGain));
         return (eighth, ms, facing);
     }
 
@@ -360,6 +431,14 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         var (eighth, ms, facing) = pulse;
         if (facing == null && eighth == 0) _probeStart ??= position;
         else _probeStart = null;
+        if (airborne && eighth == 0 && facing is double view && ms <= 110)
+        {
+            if (_shortHeading is double axis && Math.Abs(Geometry.Turn(axis, view)) > 12) ResetShortRun();
+            _shortHeading ??= view;
+            _shortStart ??= position;
+            _shortMs += ms;
+        }
+        else ResetShortRun();
         _axis = eighth * 45;
         _last = position;
         _landingArrow = false;

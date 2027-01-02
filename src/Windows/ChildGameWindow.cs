@@ -15,7 +15,20 @@ public sealed class ChildGameWindow
     private long _pictureCapture;
 
     public long WindowId => _game.Handle;
+    public uint ProcessId => _game.ProcessId;
     public long LetterboxedWindow => _picture.Letterboxed ? WindowId : 0;
+
+    internal static bool FillsDesktop(Client client) => client.X == 0 && client.Y == 0 &&
+        client.Width == GetSystemMetrics(0) && client.Height == GetSystemMetrics(1);
+
+    public static bool ManualTarget(long window, uint pid) => TryManualTarget(window, pid, out _);
+
+    internal static bool TryManualTarget(long window, uint pid, out Client client)
+    {
+        using var dpi = new WindowTarget.PhysicalPixels();
+        return WindowTarget.TryMeasure((nint)window, out client) &&
+            pid != 0 && client.ProcessId == pid && client.Foreground && FillsDesktop(client);
+    }
 
     public bool? Check(string gamePath, Frame? frame, Action<Action> whenIdle, out string dimensions,
         out (string Key, string Detail)? pictureEvent)
