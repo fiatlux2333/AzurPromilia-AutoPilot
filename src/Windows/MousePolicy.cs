@@ -11,11 +11,14 @@ public static class MousePolicy
         (dx != 0 || dy != 0) && dx is >= -4096 and <= 4096 && dy is >= -4096 and <= 4096 &&
         sampled >= 0 && now - sampled is >= 0 and <= TurnLimitMs;
 
-    internal static bool ReleasePressed(ref bool held, bool down, bool foreground)
+    internal static Pixel ClampToWindow(PixelRect area, Pixel point) =>
+        new(Math.Clamp(point.X, area.X, area.Right - 1), Math.Clamp(point.Y, area.Y, area.Bottom - 1));
+
+    internal static bool FirstPress(ref bool held, bool down, bool foreground)
     {
-        bool release = foreground && down && !held;
+        bool first = foreground && down && !held;
         held = down;
-        return release;
+        return first;
     }
 
     internal static bool CanStart(bool ready, bool expired, bool foreground, bool focused, bool buttonDown) =>

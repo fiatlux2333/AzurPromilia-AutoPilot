@@ -541,7 +541,7 @@ export type SessionCheck = {
 }
 
 export type GameVolume = { level: number; muted: boolean }
-export type MouseStatus = { captured: boolean; reason?: string | null }
+export type MouseStatus = { captured: boolean; reason?: string | null; windowCursor?: boolean }
 export type SessionAction = 'take' | 'release' | 'resume' | 'launch'
 
 export function sessionControlAction(input: 'toggle' | 'release', interactive: boolean,
@@ -553,7 +553,9 @@ export function sessionControlAction(input: 'toggle' | 'release', interactive: b
 
 export function sessionMouseHint(state?: MouseStatus) {
   if (!state) return 'mouse.sync'
-  return state.reason ?? (state.captured ? 'session.viewActive' : 'mouse.waitGame')
+  if (state.reason) return state.reason
+  if (!state.captured) return 'mouse.waitGame'
+  return state.windowCursor ? 'session.windowActive' : 'session.viewActive'
 }
 
 export interface CodexEntry {

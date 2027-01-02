@@ -14,12 +14,12 @@ internal static partial class Program
                 !MousePolicy.ValidTurn(int.MinValue, 1, 100, 110) && !MousePolicy.ValidTurn(0, 4097, 100, 110),
                 "manual motion expires and is bounded in both axes");
             bool held = false;
-            Check(MousePolicy.ReleasePressed(ref held, true, true) && !MousePolicy.ReleasePressed(ref held, true, true) &&
-                !MousePolicy.ReleasePressed(ref held, false, true) && MousePolicy.ReleasePressed(ref held, true, true),
+            Check(MousePolicy.FirstPress(ref held, true, true) && !MousePolicy.FirstPress(ref held, true, true) &&
+                !MousePolicy.FirstPress(ref held, false, true) && MousePolicy.FirstPress(ref held, true, true),
                 "only the first focused F12 down asks to end manual takeover");
             held = false;
-            Check(!MousePolicy.ReleasePressed(ref held, true, false) && !MousePolicy.ReleasePressed(ref held, true, true) &&
-                !MousePolicy.ReleasePressed(ref held, false, false) && MousePolicy.ReleasePressed(ref held, true, true),
+            Check(!MousePolicy.FirstPress(ref held, true, false) && !MousePolicy.FirstPress(ref held, true, true) &&
+                !MousePolicy.FirstPress(ref held, false, false) && MousePolicy.FirstPress(ref held, true, true),
                 "a key held across focus changes cannot recapture the pointer");
             Check(MousePolicy.CanStart(true, false, true, true, false) &&
                 !MousePolicy.CanStart(false, false, true, true, false) &&
@@ -29,6 +29,11 @@ internal static partial class Program
                 !MousePolicy.CanStart(true, false, true, true, true),
                 "camera activation requires a live grant, foreground game, focused control and no drag");
             PixelRect client = new(-1320, 25, 1200, 800), content = new(-1320, 88, 1200, 675);
+            Check(MousePolicy.ClampToWindow(content, new(-1400, 300)) == new Pixel(-1320, 300) &&
+                MousePolicy.ClampToWindow(content, new(50, 900)) == new Pixel(-121, 762) &&
+                MousePolicy.ClampToWindow(content, new(-260, 0)) == new Pixel(-260, 88) &&
+                MousePolicy.ClampToWindow(content, content.Center) == content.Center,
+                "window cursor stays inside the last visible pixel and can slide along an edge");
             PixelRect oversized = new(-1330, 25, 1280, 800);
             Check(MousePolicy.Visible(oversized, client, content, client) == content &&
                 MousePolicy.Visible(content, content with { Width = 1199 }, client, client)?.Center == new Pixel(-721, 425),
