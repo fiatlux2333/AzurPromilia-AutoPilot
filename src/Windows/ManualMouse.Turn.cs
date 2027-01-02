@@ -14,17 +14,25 @@ public sealed partial class ManualMouse
     int _dx, _dy;
     long _sampled;
 
-    // The physical cursor stays at its last position. Returning true consumes
-    // this move so the embedded RDP control cannot also send it as an absolute move.
+    // In window mode RDP receives ordinary motion. Only replace moves crossing
+    // an edge, so there is no desktop-wide cursor restriction to undo on exit.
     bool TakeMotion(Point proposed)
     {
         lock (_gate)
         {
-            if (!_relaying) return false;
+            if (!Active) return false;
+            if (_windowCursor && _client.Contains(new(proposed.X, proposed.Y))) return false;
             long now = Environment.TickCount64;
             if (now >= _until || !Foreground() || !Focused() ||
                 !GetCursorPos(out var current) || !Hit(current, _client))
             {
+                HandBack();
+                return false;
+            }
+            if (_windowCursor)
+            {
+                var edge = MousePolicy.ClampToWindow(_client, new(proposed.X, proposed.Y));
+                if ((current.X == edge.X && current.Y == edge.Y) || SetCursorPos(edge.X, edge.Y)) return true;
                 HandBack();
                 return false;
             }

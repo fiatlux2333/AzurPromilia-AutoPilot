@@ -245,7 +245,7 @@ function SessionMouse({ interactive }: { interactive: boolean }) {
       try {
         const next = await request('sessionMouse')
         if (!disposed) setState(old =>
-          old?.captured === next.captured && old.reason === next.reason ? old : next)
+          old?.captured === next.captured && old.reason === next.reason && old.windowCursor === next.windowCursor ? old : next)
       } catch {
         if (!disposed) setState(undefined)
       } finally { polling = false }

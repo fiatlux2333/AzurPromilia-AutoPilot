@@ -31,6 +31,8 @@ test('session status reports capture or the reason it is unavailable', () => {
   assert.equal(sessionMouseHint(undefined), 'mouse.sync')
   assert.equal(sessionMouseHint({ captured: false }), 'mouse.waitGame')
   assert.equal(sessionMouseHint({ captured: true }), 'session.viewActive')
+  assert.equal(sessionMouseHint({ captured: true, windowCursor: true }), 'session.windowActive')
+  assert.ok(labels['session.windowActive'])
   for (const reason of ['mouse.turnFailed', 'mouse.focus', 'mouse.waitGame', 'mouse.hook',
     'mouse.centerFailed', 'mouse.occupied', 'mouse.bounds']) {
     assert.equal(sessionMouseHint({ captured: false, reason }), reason)

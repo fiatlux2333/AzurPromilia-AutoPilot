@@ -14,7 +14,7 @@ public sealed partial class ManualMouse
 
     public MouseStatus Status
     {
-        get { lock (_gate) return new(_relaying, _reason); }
+        get { lock (_gate) return new(Active, _reason, _windowCursor); }
     }
 
     public void Arm(nint control, Func<Task<bool>> canControl, Action<string> report,
@@ -39,6 +39,7 @@ public sealed partial class ManualMouse
         lock (_gate)
         {
             Release();
+            _canControl = null;
             var notify = _handBack;
             _handBack = null;
             notify?.Invoke();
@@ -47,7 +48,7 @@ public sealed partial class ManualMouse
 
     nint Mouse(int code, nuint message, nint data)
     {
-        if (code == 0 && message == 0x200 && _relaying && (Marshal.ReadInt32(data, 12) & 1) == 0 &&
+        if (code == 0 && message == 0x200 && Active && (Marshal.ReadInt32(data, 12) & 1) == 0 &&
             TakeMotion(Marshal.PtrToStructure<Point>(data))) return 1;
         return CallNextHookEx(0, code, message, data);
     }
@@ -55,30 +56,32 @@ public sealed partial class ManualMouse
     void FailedAttempt(string reason, string? stage = null)
     {
         Release();
+        _canControl = null;
         _reason = reason;
         string detail = $"preview.mouse reason={reason}";
         if (stage != null) detail += $" stage={stage}";
         _ = Task.Run(() => _report?.Invoke(detail));
     }
 
-    // Each takeover owns one observer. Release invalidates both outstanding
-    // worker replies and the right to start another camera on this binding.
+    // Both modes share the same game readiness probe. A switch invalidates
+    // outstanding turns, but the probe remains valid for this takeover.
     async Task ObserveGame()
     {
-        int generation = 0;
+        var probe = _canControl;
+        if (probe == null) return;
         try
         {
             while (true)
             {
                 long sent = Environment.TickCount64;
-                lock (_gate) if (_disposed || generation != _generation) return;
-                bool ready = await _canControl!().ConfigureAwait(false);
+                lock (_gate) if (_disposed || _canControl == null) return;
+                bool ready = await probe().ConfigureAwait(false);
                 lock (_gate)
                 {
-                    if (_disposed || generation != _generation) return;
+                    if (_disposed || _canControl == null) return;
                     long now = Environment.TickCount64;
                     if (!Foreground()) { HandBack(); return; }
-                    if (_relaying)
+                    if (Active)
                     {
                         _until = MousePolicy.Renew(_until, sent, now);
                         if (_until == 0) { HandBack(); return; }
@@ -87,7 +90,6 @@ public sealed partial class ManualMouse
                             // A launcher or login window receives ordinary RDP
                             // input until the foreground game is ready again.
                             Release();
-                            generation = _generation;
                             _reason = "mouse.waitGame";
                         }
                     }
@@ -97,7 +99,7 @@ public sealed partial class ManualMouse
                         _reason = !ready ? "mouse.waitGame" : !focus ? "mouse.focus" : null;
                         if (MousePolicy.CanStart(ready, now - sent >= 500, Foreground(), focus, ButtonDown()))
                         {
-                            if (!StartCamera(sent)) return;
+                            if (!StartMode(sent + 1000, false)) return;
                         }
                     }
                 }
@@ -107,11 +109,11 @@ public sealed partial class ManualMouse
         catch (Exception ex)
         {
             Trace.TraceWarning("Manual camera: {0}", ex.GetType().Name);
-            lock (_gate) if (_generation == generation) FailedAttempt("mouse.turnFailed", "start");
+            lock (_gate) if (!_disposed && _canControl != null) FailedAttempt("mouse.turnFailed", "start");
         }
     }
 
-    bool StartCamera(long sent)
+    bool StartMode(long deadline, bool windowCursor)
     {
         using var dpi = new PhysicalPixels();
         if (!TryArea(out _client) || !Desktop().Contains(_client.Center))
@@ -130,27 +132,29 @@ public sealed partial class ManualMouse
             FailedAttempt("mouse.bounds");
             return false;
         }
-        _turnLease = Guid.NewGuid();
-        _turnStop = new EventWaitHandle(false, EventResetMode.ManualReset, MousePolicy.TurnEvent(_turnLease), out bool created);
-        if (!created)
-        {
-            _turnStop.Dispose();
-            _turnStop = null;
-            FailedAttempt("mouse.turnFailed", "lease");
-            return false;
-        }
-        if (!MousePolicy.CanStart(true, Environment.TickCount64 - sent >= 500, Foreground(), Focused(), ButtonDown()) ||
+        if (!MousePolicy.CanStart(true, Environment.TickCount64 >= deadline, Foreground(), Focused(), ButtonDown()) ||
             !Hit(new(center.X, center.Y), _client) || !SetCursorPos(center.X, center.Y))
         {
             FailedAttempt("mouse.centerFailed");
             return false;
         }
-        _until = sent + 1000;
-        _turnConfirmed = false;
+        _until = deadline;
         AppDomain.CurrentDomain.ProcessExit += Exiting;
-        _relaying = true;
+        if (!windowCursor)
+        {
+            _turnLease = Guid.NewGuid();
+            _turnStop = new EventWaitHandle(false, EventResetMode.ManualReset, MousePolicy.TurnEvent(_turnLease), out bool created);
+            if (!created)
+            {
+                FailedAttempt("mouse.turnFailed", "lease");
+                return false;
+            }
+            _turnConfirmed = false;
+            _relaying = true;
+        }
+        _windowCursor = windowCursor;
         _reason = null;
-        _ = Task.Run(() => _report?.Invoke("preview.mouse path=worker"));
+        _ = Task.Run(() => _report?.Invoke(windowCursor ? "preview.mouse path=window" : "preview.mouse path=worker"));
         return true;
     }
 }

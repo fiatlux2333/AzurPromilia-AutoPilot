@@ -5,12 +5,15 @@ using static Apap.Windows.WindowTarget;
 
 namespace Apap.Windows;
 
-public sealed record MouseStatus(bool Captured, string? Reason = null);
+public sealed record MouseStatus(bool Captured, string? Reason = null, bool WindowCursor = false);
 
 // One RDP takeover owns one hook thread and one game readiness observer.
 public sealed partial class ManualMouse : IDisposable
 {
-    const int F12 = 0x7B;
+    const int F9 = 0x78, F12 = 0x7B;
+    volatile bool _windowCursor;
+    bool _switchPending;
+    bool Active => _relaying || _windowCursor;
     readonly Lock _gate = new();
     nint _window, _root;
     int _generation;
@@ -22,6 +25,8 @@ public sealed partial class ManualMouse : IDisposable
     void Release()
     {
         _generation++;
+        _switchPending = false;
+        _windowCursor = false;
         _relaying = false;
         _turnStop?.Set();
         _turnStop?.Dispose();
@@ -97,10 +102,12 @@ public sealed partial class ManualMouse : IDisposable
 
     void Watch()
     {
-        bool swallow = false, held = false;
+        bool swallow = false, held = false, swallowSwitch = false, switchHeld = false;
         nint Keyboard(int code, nuint message, nint data)
         {
-            if (code == 0 && Marshal.ReadInt32(data) == F12 && (Marshal.ReadInt32(data, 8) & 0x10) == 0)
+            int key = code == 0 ? Marshal.ReadInt32(data) : 0;
+            if (key is F9 or F12 &&
+                (Marshal.ReadInt32(data, 8) & 0x10) == 0)
             {
                 bool down = message is 0x100 or 0x104;
                 lock (_gate)
@@ -110,18 +117,18 @@ public sealed partial class ManualMouse : IDisposable
                     bool handle = foreground && Focused(true)
                         && GetAsyncKeyState(0x10) >= 0 && GetAsyncKeyState(0x11) >= 0 && GetAsyncKeyState(0x12) >= 0
                         && GetAsyncKeyState(0x5B) >= 0 && GetAsyncKeyState(0x5C) >= 0;
-                    if (MousePolicy.ReleasePressed(ref held, down, handle))
+                    ref bool pressed = ref (key == F9 ? ref switchHeld : ref held);
+                    ref bool consumed = ref (key == F9 ? ref swallowSwitch : ref swallow);
+                    if (MousePolicy.FirstPress(ref pressed, down, handle && (key == F12 || Active)))
                     {
-                        swallow = true;
-                        HandBack();
+                        consumed = true;
+                        if (key == F12) HandBack();
+                        else if (!ButtonDown()) _switchPending = !_switchPending;
                     }
-                    // A press initially handled by the dashboard must still
-                    // receive its physical key-up, even after focus changed.
-                    else if (handle && down) return 1;
-                    // The viewer may already be read-only while the key is
-                    // still down. Do not pass its repeats to the dashboard.
-                    if (GetForegroundWindow() != _root) swallow = false;
-                    if (swallow) { swallow = down; return 1; }
+                    // Do not swallow a key-up whose down went to the dashboard.
+                    if (GetForegroundWindow() != _root) consumed = false;
+                    if (consumed) { consumed = down; return 1; }
+                    if (key == F12 && handle && down) return 1;
                 }
             }
             return CallNextHookEx(0, code, message, data);
@@ -134,6 +141,7 @@ public sealed partial class ManualMouse : IDisposable
             using var dpi = new PhysicalPixels();
             nint module = GetModuleHandleW(null);
             held = GetAsyncKeyState(F12) < 0;
+            switchHeld = GetAsyncKeyState(F9) < 0;
             keyHook = SetWindowsHookExW(13, keyboard, module, 0);
             if (keyHook == 0) throw new System.ComponentModel.Win32Exception();
             mouseHook = SetWindowsHookExW(14, mouse, module, 0);
@@ -148,12 +156,19 @@ public sealed partial class ManualMouse : IDisposable
                 {
                     if (_disposed)
                     {
-                        if (swallow && GetForegroundWindow() == _root && IsOriginal(_root, (uint)Environment.ProcessId))
+                        if ((swallow || swallowSwitch) && GetForegroundWindow() == _root && IsOriginal(_root, (uint)Environment.ProcessId))
                             continue;
                         return;
                     }
-                    if (_relaying && (!Foreground() || !Focused() || !TryArea(out var current) ||
-                        current != _client || Environment.TickCount64 >= _until)) HandBack();
+                    if (!Active) continue;
+                    if (!Foreground() || !Focused() || !TryArea(out var current) ||
+                        current != _client || Environment.TickCount64 >= _until) HandBack();
+                    else if (_switchPending && _until - Environment.TickCount64 > 500 && !ButtonDown())
+                    {
+                        bool toWindow = !_windowCursor;
+                        Release();
+                        StartMode(_until, toWindow);
+                    }
                 }
             }
         }
