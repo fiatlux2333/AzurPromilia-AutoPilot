@@ -649,7 +649,14 @@ public sealed partial class CloudDevice : IGameDevice
         var press = await PressAsync("mouse:" + button, isKey: false, button: button, key: default, x: x, y: y,
             untilEpochMs: EpochMs(Now + MaxHoldMs / 1000.0), generation).ConfigureAwait(false);
         if (press is null) return PressFailed(generation);
-        return await PulseAsync(press, hold, generation).ConfigureAwait(false);
+        var result = await PulseAsync(press, hold, generation).ConfigureAwait(false);
+        if (move && action.MoveAfterClick is { } point && result == CloudDelivery.Delivered && Current(generation))
+        {
+            await Task.Delay(InputAction.AfterClickDelayMs, _life.Token).ConfigureAwait(false);
+            if (Current(generation))
+                await MoveAsync(Clamp(point.X, GameWidth), Clamp(point.Y, GameHeight), null, generation).ConfigureAwait(false);
+        }
+        return result;
     }
 
     private async Task<CloudDelivery> MouseDragAsync(InputAction action, long generation)

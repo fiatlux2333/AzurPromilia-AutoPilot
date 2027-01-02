@@ -29,7 +29,7 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
     private Claim? _claim;
     private int _emptyBeforeDrag, _attempts, _rewards;
     private long _until, _roundUntil, _approachAt, _interactAt;
-    private int _searchTurns, _steps;
+    private int _alignTurns, _steps;
     private bool _launched;
     private (string Status, int State, string? Area) _lastAction;
     private string _waiting = "duel.needLobby";
@@ -136,7 +136,7 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
                 run.Stage(run.Live with { Status = "duel.playing" }, Detail);
             }
             _until = _roundUntil;
-            return scene.Battle is { } battle ? Battle(scene, run, battle) : First(scene, run);
+            return scene.Battle is { } battle ? Battle(scene, run, battle) : First(scene, run, frame.Content);
         }
         if (_playing && scene.Page is "ap.world" or "ap.duelLobby" or "ap.duelMap" or "ap.duelCenter")
         {
@@ -189,10 +189,16 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
         return Wait(run, "duel.checkLineup", "duel.needLineup");
     }
 
-    private StepResult First(Scene scene, RunContext run)
+    private StepResult First(Scene scene, RunContext run, PixelRect view)
     {
         if (scene.Hits.TryGetValue("duelFirstCard", out var card)) return Click(scene, run, card.Center, "duel.pick", 350);
-        if (scene.Hits.TryGetValue("duelFirst", out var confirm)) return Click(scene, run, confirm.Center, "duel.confirm", 850);
+        // The first hand appears under the confirmation button. Hovering there enlarges the centre card.
+        if (scene.Hits.TryGetValue("duelFirst", out var confirm))
+        {
+            if (_lastAction.Status == "duel.confirm" && _attempts > 0)
+                return Click(scene, run, confirm.Center, "duel.confirm");
+            return Act(scene, run, new(InputKind.Click, From: confirm.Center) { MoveAfterClick = view.Center }, "duel.confirm", 850);
+        }
         return Wait(run, "duel.waitFirst");
     }
 
@@ -259,28 +265,25 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
         {
             _approachAt = now;
             _until = now + 60000;
-            _searchTurns = _steps = 0;
+            _alignTurns = _steps = 0;
             _launched = scene.Flying;
         }
         _waiting = "duel.map.noNpc";
         if (!game.Foreground) return Wait(run, "device.focus", _waiting);
+        // The minimap can return well before the duelist renders. It gives no bearing.
         if (other || !scene.Hits.TryGetValue("duelGuide", out var guide))
-        {
-            // Allow the NPC to render, then look around without travelling on a stale bearing.
-            if (scene.MiniMap == null || now - _approachAt < 1500 || _searchTurns >= 12)
-                return Wait(run, "duel.waitNpc", _waiting);
-            _searchTurns++;
-            game.TurnToward(run, scene, 30, 400);
-            run.Status("duel.findNpc");
-            return StepResult.Continue;
-        }
+            return Wait(run, "duel.findNpc", _waiting);
 
         var view = frame.Content;
         double offset = (guide.Center.X - view.Center.X) / (double)view.Width;
         if (Math.Abs(offset) > .065)
         {
-            game.TurnToward(run, scene, offset * 75, 300);
-            run.Status("duel.faceNpc");
+            // Bound corrections even if a stationary badge never moves towards the centre.
+            if (_alignTurns >= 3) return Wait(run, "duel.centerNpc", _waiting);
+            double yaw = Math.Clamp(offset * 75, -12, 12);
+            game.TurnToward(run, scene, yaw, 500);
+            _alignTurns++;
+            run.Stage(run.Live with { Status = "duel.faceNpc" }, $"attempt={_alignTurns} yaw={yaw:F1}");
             return StepResult.Continue;
         }
         double height = (guide.Center.Y - view.Y) / (double)view.Height;
@@ -292,6 +295,7 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
             return StepResult.Continue;
         }
         if (_steps >= 22) return Wait(run, "duel.waitNpc", _waiting);
+        _alignTurns = 0;
         _steps++;
         // Short taps expire before the next observation. Read the badge again after each move.
         bool descend = scene.Flying && height > .59;

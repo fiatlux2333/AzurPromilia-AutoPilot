@@ -472,7 +472,7 @@ internal sealed class InputLoop : IDisposable
                 if (button == PointerButton.Middle || press) hoverMs = 0;
                 else _native.Move(_client, channel, start);
                 _mouse = new MouseHold(channel, button, press, start, end, Now + hoverMs, ms,
-                    action.DragHolds(MaxHoldMs - ms));
+                    action.DragHolds(MaxHoldMs - ms), action.Kind == InputKind.Click ? action.MoveAfterClick : null);
                 break;
             case InputKind.Scroll:
                 _native.Scroll(_client, channel, start, action.Value);
@@ -493,6 +493,14 @@ internal sealed class InputLoop : IDisposable
             if (now >= expires.Until) ReleaseKey(key); // Dictionary supports removal during enumeration.
 
         if (_mouse is not { } button) return;
+        if (button.MoveAt is long moveAt)
+        {
+            if (now < moveAt) return;
+            _mouse = null;
+            if (button.MoveAfterClick is { } point && (_foreground || button.Channel == InputChannel.PostMessage))
+                _native.Move(_client, button.Channel, _client.Clamp(point));
+            return;
+        }
         if (button.PressedAt is not long pressedAt)
         {
             if (now < button.PressAt) return;
@@ -513,7 +521,16 @@ internal sealed class InputLoop : IDisposable
         }
         if (t < 1) return;
         button.ReleaseAt ??= Math.Min(now + button.Holds.End, pressedAt + MaxHoldMs);
-        if (now >= button.ReleaseAt) ReleasePointer();
+        if (now < button.ReleaseAt) return;
+        ReleasePointer();
+        // Let the game process mouse-up at the button before moving away. A new
+        // gesture, focus loss or cancellation discards the pending move.
+        if (button.MoveAfterClick != null)
+        {
+            button.PressedAt = null;
+            button.MoveAt = Now + InputAction.AfterClickDelayMs;
+            _mouse = button;
+        }
     }
 
     private void ReleaseKey(int key)
@@ -559,7 +576,7 @@ internal sealed class InputLoop : IDisposable
 
     // Still marks a press: the cursor is neither placed nor dragged, only the button changes.
     private sealed class MouseHold(InputChannel channel, PointerButton button, bool still, Pixel start, Pixel end,
-        long pressAt, int duration, (int Start, int End) holds)
+        long pressAt, int duration, (int Start, int End) holds, Pixel? moveAfterClick)
     {
         public readonly InputChannel Channel = channel;
         public readonly PointerButton Button = button;
@@ -569,8 +586,10 @@ internal sealed class InputLoop : IDisposable
         public readonly long PressAt = pressAt;
         public readonly int Duration = duration;
         public readonly (int Start, int End) Holds = holds;
+        public readonly Pixel? MoveAfterClick = moveAfterClick;
         public long? PressedAt;
         public long? ReleaseAt;
+        public long? MoveAt;
         public Pixel Position = start;
     }
 

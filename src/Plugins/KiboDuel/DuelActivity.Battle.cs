@@ -122,7 +122,8 @@ public sealed partial class DuelActivity
             if (battle.Energy > 0 && battle.HandCount > 0 && !battle.ShouldReplace) return "duel.healthy";
         }
         if (battle.Active < 0 && battle.HandCount < 6) return "duel.waitField";
-        if (battle.Energy <= 0) return "duel.waitEnergy";
+        if (battle.Energy < 0) return "duel.readEnergy";
+        if (battle.Energy == 0) return "duel.waitEnergy";
         if (battle.Card == null) return "duel.waitHand";
         return battle.ShouldReplace ? "duel.replace" : "duel.deploy";
     }

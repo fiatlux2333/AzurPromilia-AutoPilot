@@ -141,7 +141,7 @@ public sealed partial record DuelBattle(int Active, int Energy, Pixel? Card, Pix
         var viewport = frame.Content;
         if (viewport.Height < 2 || viewport.Width < 2) return null;
         int center = viewport.Center.X;
-        Layout? header = null;
+        Layout? header = null, opening = null;
         // Mobile and desktop use different reference heights even at the same capture size.
         foreach (int height in ReferenceHeights)
         {
@@ -155,9 +155,12 @@ public sealed partial record DuelBattle(int Active, int Energy, Pixel? Card, Pix
             bool hasMeter = meter.MeterVisible();
             var layout = new Layout(field, meter, hand, offsets, hasMeter);
             if (hasMeter && (offsets.Length >= 2 || offsets is [0])) return layout;
+            // At the opening the score strip and the thin meter line can both fade into
+            // the background. A full row of six or seven drops still anchors the counter.
+            if (offsets.Length >= 6 && offsets[^1] - offsets[0] == 2 * (offsets.Length - 1)) opening = layout;
             if (score) header = layout;
         }
-        return header ?? LocateFan(frame);
+        return opening ?? header ?? LocateFan(frame);
     }
 
     // The window or a capture crop may not share the HUD's center or scale. Measure the
@@ -223,7 +226,7 @@ public sealed partial record DuelBattle(int Active, int Energy, Pixel? Card, Pix
         int active = DuelField.Count(count, reserve, lastSlot);
         if (active != bars || lastSlot != bars) weakSlot = 0;
         using var image = reader == null ? null : frame.View();
-        int energy = layout.HasMeter ? EnergyCount(layout.Meter, image, reader, token) : -1;
+        int energy = layout.HasMeter || count >= 6 ? EnergyCount(layout, image, reader, token) : -1;
         bool weak = active == 3 && weakSlot > 0 && DuelField.Vulnerable(lead, minimum, 52);
         bool choose = !placing && energy > 0 && count > 0 && (active is >= 0 and < 3 || count >= 6 || weak);
         var choice = choose ? Hand(hud, layout.Offsets, words, matches, image, reader, token) : default;
@@ -292,15 +295,18 @@ public sealed partial record DuelBattle(int Active, int Energy, Pixel? Card, Pix
         return white >= 13 && blue >= 6;
     }
 
-    private static int EnergyCount(Hud hud, Mat? image, LineReader? reader, CancellationToken token)
+    private static int EnergyCount(Layout layout, Mat? image, LineReader? reader, CancellationToken token)
     {
+        var hud = layout.Meter;
         var area = hud.Region(735, 390, 20, 27);
         if (image != null && area.Width > 0 && area.Height > 0)
         {
             var line = reader!.Read(image, area, token, singleLine: true);
-            if (line is [var count] && int.TryParse(count.Text, out int pips) && pips is >= 0 and <= 3)
+            if (line is [var count] && (layout.HasMeter || count.Score >= .85) &&
+                int.TryParse(count.Text, out int pips) && pips is >= 0 and <= 3)
                 return pips;
         }
+        if (!layout.HasMeter) return -1;
         int energy = 0;
         while (energy < 3 && Charged(hud, energy)) energy++;
         return energy;

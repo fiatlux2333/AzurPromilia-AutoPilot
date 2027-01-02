@@ -72,7 +72,7 @@ internal sealed partial class ScreenAnalysis
         var first = Find("duelFirst");
         if (first != null)
         {
-            var pick = DuelBattle.FirstPick(frame, words, DuelMatches, model?.Invoke(), token);
+            var pick = DuelBattle.FirstPick(frame, first.Bounds.Center, words, DuelMatches, model?.Invoke(), token);
             if (pick.Selected) Hit("duelFirst", first);
             if (pick.Card is { } card)
                 hits["duelFirstCard"] = new(card.X, card.Y, 1, 1);

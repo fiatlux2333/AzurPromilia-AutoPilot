@@ -1,4 +1,5 @@
 import { HomeSettings } from './HomeSettings'
+import { DuelSettings, duelSummary } from './DuelSettings'
 import { FarmOptions } from './FarmOptions'
 import { useEffect, useState } from 'react'
 import { request } from './bridge'
@@ -11,7 +12,7 @@ import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
 import { Dialog } from './ui'
 import { farmLoopSummary, WorkflowLoop, WorkflowRoutes } from './WorkflowRoutes'
-import { copy, defaultDuel, duelModes, flatten, fixedRoutes, insert, levelNames, packLabel, revisitModules, routeIssue, utilityKinds, workflowSelection, worldLevels, worldMaps, type Row } from './workflowPlan'
+import { copy, flatten, fixedRoutes, insert, levelNames, packLabel, revisitModules, routeIssue, utilityKinds, workflowSelection, worldLevels, worldMaps, type Row } from './workflowPlan'
 
 export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, home: Factory, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, egg: Egg, dailyChests: Package, worldLevel: MapPinned, duel: Swords, shutdown: Power }
 type Props = {
@@ -64,10 +65,6 @@ function millSummary(r: Row) {
   return r.community && r.home?.modules.includes('mill') ? t('recipe.' + r.recipes[0]) + ' × ' + r.quantity : ''
 }
 
-function duelQuantity(mode?: string) {
-  return mode === 'win' || mode === 'map' ? 'duel.option.limit' : 'duel.option.target'
-}
-
 export function Settings({ r, patch, direct, compact, startOne, configuring, editTask, chest }: {
   direct?: boolean; compact?: boolean; r: Row; patch: (edit: Partial<Row>) => void; startOne?: (item: Row) => void
   configuring?: boolean; editTask?: (item: Row) => void; chest?: DailyChestsPlan | null
@@ -79,7 +76,6 @@ export function Settings({ r, patch, direct, compact, startOne, configuring, edi
   // Special kibo found on the lines of the farm batch. An open record holds its line until it is settled.
   const records = useFoundEvents(r.kind === 'farm_shiny' && !configuring)
   const loop = r.kind === 'loop'
-  const duel = r.duel ?? defaultDuel
   function number(field: 'repeats' | 'seconds' | 'gap' | 'rounds' | 'quantity' | 'intervalSec', min: number, max: number, key = 'wf.' + field) {
     return <label key={key}>{t(key)}<input type="number" min={min} max={max} defaultValue={r[field] ?? min}
       onBlur={e => {
@@ -116,6 +112,7 @@ export function Settings({ r, patch, direct, compact, startOne, configuring, edi
     {number('repeats', 1, loop ? 999 : 99, loop ? 'wf.loopRounds' : 'wf.repeats')}
     {number('gap', 0, 3600, loop ? 'wf.loopGap' : 'wf.gap')}
     {!loop && check('skip', 'wf.skip')}
+    {r.kind === 'duel' && <small className="duel-schedule">{t('duel.schedule')}{t(r.skip ? 'duel.schedule.skip' : 'duel.schedule.stop')}</small>}
   </>
   return <>
     {routeTask && !r.sourcePack && <><WorkflowRoutes r={r} patch={patch} /><WorkflowLoop r={r} patch={patch} number={number} /></>}
@@ -175,24 +172,7 @@ export function Settings({ r, patch, direct, compact, startOne, configuring, edi
         {worldLevels(r.map).map(n => <option key={n} value={n}>{levelNames[n - 1]}</option>)}
       </select></label>
     </>}
-    {r.kind === 'duel' && <>
-      <label>{t('duel.option.mode')}<select value={r.duelMode} onChange={e => patch({
-        duelMode: e.target.value, duel: { ...duel, claim: false, lossLimit: defaultDuel.lossLimit },
-      })}>
-        {duelModes.map(mode => <option key={mode} value={mode}>{t('duel.mode.' + mode)}</option>)}
-      </select></label>
-      {number('quantity', 1, 99, duelQuantity(r.duelMode))}
-      <small className="wf-hint">{t(r.duelMode === 'map' ? 'duel.option.region' : 'duel.option.lobby')}
-        {(r.duelMode === 'daily' || r.duelMode === 'weekly') && t('duel.option.local')}
-      </small>
-      {r.duelMode === 'map' && <label>{t('duel.option.lossLimit')}<select value={duel.lossLimit}
-        onChange={e => patch({ duel: { ...duel, lossLimit: Number(e.target.value) } })}>
-        {Array.from({ length: 9 }, (_, i) => <option key={i} value={i+1}>{t('duel.option.games', { n: i+1 })}</option>)}
-      </select></label>}
-      {(['fill', 'replace', 'claim'] as const).map(key => (key !== 'claim' || r.duelMode === 'map') &&
-        <label key={key}><input type="checkbox" checked={duel[key]}
-          onChange={e => patch({ duel: { ...duel, [key]: e.target.checked } })}/>{t('duel.option.' + key)}</label>)}
-    </>}
+    {r.kind === 'duel' && <DuelSettings r={r} patch={patch} number={number} compact={compact} />}
     {r.kind !== 'egg' && r.kind !== 'worldLevel' && r.kind !== 'duel' && !r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
     {direct ? null : compact || configuring && r.kind !== 'wait' && r.loopSource !== 'workflow' ? <details className="wf-schedule">
@@ -233,8 +213,7 @@ export function WorkflowRows(props: Props) {
       : r.kind === 'patrol' || r.kind === 'farm_shiny' ? routeSummary()
       : r.kind === 'egg' ? mapName(r.map || 'sprout-valley') + ' · ' + (r.targets ? t('egg.fixed', { n: r.targets.length }) : t('egg.auto'))
       : r.kind === 'worldLevel' ? mapName(r.map) + ' · ' + levelNames[r.quantity - 1]
-      : r.kind === 'duel' ? [t('duel.mode.' + r.duelMode), t(duelQuantity(r.duelMode)) + ' ' + r.quantity,
-        r.duel?.fill && t('duel.option.fill'), (r.duel ?? defaultDuel).replace && t('duel.option.replace'), r.duel?.claim && t('duel.option.claim')].filter(Boolean).join(' · ')
+      : r.kind === 'duel' ? duelSummary(r)
       : r.kind === 'dailyChests' ? [r.map ? mapName(chestMap) : t('wf.activeMap'),
         chests[chestMap ?? '']?.segments.find(s => s.id === r.route)?.title || r.route || t('dailyChests.all')].join(' · ')
       : r.kind === 'home' ? [r.rescan && t('hub.scan'), r.home?.harvest && t('hub.harvest'),
@@ -257,7 +236,7 @@ export function WorkflowRows(props: Props) {
             onNest={loop || out ? undefined : target => set(insert(list.filter(s => s !== r), r, list[target].id))} />}
         <input type="checkbox" checked={r.enabled} disabled={locked} aria-label={t('wf.enable', { n: i + 1 })} onChange={() => patch({ enabled: !r.enabled })} />
         <button className="wf-summary" aria-expanded={shown} style={{ opacity: r.enabled ? 1 : .5 }} onClick={() => toggle(r.id)}>
-          <Glyph /><b>{title}</b><small title={text}>{text}</small><ChevronDown />
+          <Glyph /><b>{title}</b><small className={r.kind === 'duel' ? 'duel-summary' : undefined} title={text}>{text}</small><ChevronDown />
         </button>
       </div>
       {shown && <fieldset disabled={locked}>

@@ -48,7 +48,12 @@ export default function Plugins() {
           <label className="switch-field">{t(on ? 'plugins.on' : 'plugins.off')}
             <input role="switch" type="checkbox" checked={on} disabled={locked || (id === 'overlay' && on && overlay)}
               aria-label={t(id === 'farm' ? 'plugins.legacy' : 'task.' + id)} onChange={() => togglePlugin(id)} /></label></div>
-        <p>{t(id === 'farm' ? 'plugins.legacyHint' : 'wf.hint.' + id)}</p>
+        {id === 'duel' ? <div className="duel-description">
+          <p>{t('wf.hint.duel')}</p>
+          <p>{t('duel.plugin.region')}</p>
+          <p>{t('duel.plugin.order')}</p>
+          <p>{t('duel.plugin.observe')}</p>
+        </div> : <p>{t(id === 'farm' ? 'plugins.legacyHint' : 'wf.hint.' + id)}</p>}
       </section>
     })}</div></section>)}
     </>}

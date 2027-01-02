@@ -290,8 +290,17 @@ export default function Workflow() {
           <dl>
             <dt>{t('wf.current')}</dt><dd>{current && flow ? t('task.' + current.kind) + ' · ' + t('wf.stepInfo', { round: flow.round, repeat: flow.repeat }) : '—'}</dd>
             <dt>{t('wf.engine')}</dt><dd>{data ? t(flow && active ? flow.phase || data.status : data.device.state) : t('shell.preview')}</dd>
-            <dt>{t('wf.map')}</dt><dd>{flow && active && data?.mapId ? mapName(data.mapId) : maps}</dd>
-            <dt>{t('wf.lines')}</dt><dd>{(flow && active && data?.plugin === 'patrol' && data.routeName) || idleRoutes.map(r => r.name).join('、') || t('wf.none')}</dd>
+            {current?.kind === 'duel' ? <>
+              <dt>{t('duel.option.mode')}</dt><dd>{t('duel.mode.' + current.duelMode)}</dd>
+              {data?.plugin === 'duel' && data.goalCount > 0 && <>
+                <dt>{t('var.count')}</dt><dd>{t('duel.progress', { n: data.goalIndex, total: data.goalCount })}</dd>
+                {(current.duelMode === 'daily' || current.duelMode === 'weekly') &&
+                  <><dt>{t('duel.thisRun')}</dt><dd>{t('duel.option.games', { n: data.completedActions ?? 0 })}</dd></>}
+              </>}
+            </> : <>
+              <dt>{t('wf.map')}</dt><dd>{flow && active && data?.mapId ? mapName(data.mapId) : maps}</dd>
+              <dt>{t('wf.lines')}</dt><dd>{(flow && active && data?.plugin === 'patrol' && data.routeName) || idleRoutes.map(r => r.name).join('、') || t('wf.none')}</dd>
+            </>}
           </dl>
           {active && flow && data && <HeightReadout data={data}/>}
         </div>

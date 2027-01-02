@@ -68,12 +68,10 @@ function ToolOrder({ order, close, save }: {
 
 function ObserveDuel({ disabled, observe }: { disabled: boolean; observe: () => void }) {
   const active = useActive()
-  return <div className="duel-observe">
-    <button className="button" disabled={!desktop || active || disabled} onClick={observe} aria-describedby="duel-observe-hint">
-      <Eye size={15} />{t('duel.observe.start')}
-    </button>
-    <p id="duel-observe-hint">{t('duel.observe.hint')}</p>
-  </div>
+  return <button className="link h-stack duel-observe" disabled={!desktop || active || disabled} onClick={observe}
+    title={t('duel.observe.hint')} aria-description={t('duel.observe.hint')}>
+    <Eye size={15} />{t('duel.observe.start')}
+  </button>
 }
 
 function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
@@ -113,7 +111,10 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
   return <section className={'panel tool-card task-card' + (kind === 'home' ? ' hud-card' : '')} aria-label={name}>
     <header className="h-stack">
       <span className="tool-icon"><Icon size={21} /></span>
-      <div><h2>{name}</h2><p>{t('wf.hint.' + kind)}</p></div>
+      <div><h2>{name}</h2>{kind !== 'duel' && <p>{t('wf.hint.' + kind)}</p>}</div>
+      {kind === 'duel' && <ObserveDuel disabled={locked || busy} observe={() => void run(() => start([
+        { plugin: 'duel', category: 'observe', routeId: '', rounds: 1, resume: false, quantity: 1 },
+      ]))} />}
     </header>
     <fieldset className="plugin-options" disabled={locked || busy} aria-label={name}>
       <Settings r={draft} patch={patch} compact startOne={item => startOne(item, 'immediate')} />
@@ -129,9 +130,6 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
       <button className="button primary" disabled={!desktop || locked || busy} onClick={() => startOne(draft, 'normal')}
         aria-label={t('tools.runNamed', { name })}><Play size={14} fill="currentColor" />{t('tools.run')}</button>
     </div>
-    {kind === 'duel' && <ObserveDuel disabled={locked || busy} observe={() => void run(() => start([
-      { plugin: 'duel', category: 'observe', routeId: '', rounds: 1, resume: false, quantity: 1 },
-    ]))} />}
   </section>
 }
 

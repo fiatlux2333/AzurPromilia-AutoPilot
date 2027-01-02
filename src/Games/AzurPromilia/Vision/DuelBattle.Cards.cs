@@ -41,10 +41,37 @@ public sealed partial record DuelBattle
         return default;
     }
 
-    internal static (bool Selected, Pixel? Card, string? Rule, int Slot, DuelCards Visible) FirstPick(Frame frame,
+    // A clipped capture can shift both the centre and the scale of the opening row.
+    // The dark confirmation button spans 288 HUD units and sits directly below it.
+    private static Hud FirstLayout(Frame frame, Pixel confirm)
+    {
+        var view = frame.Content;
+        double scale = view.Height / 720d;
+        var standard = new Hud(frame, scale, view.Center.X, view.Y);
+        if (Math.Abs(confirm.X - view.Center.X) < 5 * scale && Math.Abs(confirm.Y - view.Y - 669 * scale) < 5 * scale)
+            return standard;
+
+        int Edge(int direction)
+        {
+            for (int dx = (int)(110 * scale); dx < 190 * scale; dx++)
+            {
+                int x = confirm.X + direction * dx;
+                if (x < view.X || x >= view.Right) break;
+                int green = frame.Pixels[confirm.Y * frame.Stride + x * 4 + 1];
+                if (green > 180) return x;
+            }
+            return -1;
+        }
+        int left = Edge(-1), right = Edge(1);
+        if (left < 0 || right < 0 || Math.Abs((left + right) / 2 - confirm.X) > 5 * scale) return standard;
+        double measured = (right - left - 1) / 288d;
+        return new Hud(frame, measured, (left + right) / 2, confirm.Y - 669 * measured);
+    }
+
+    internal static (bool Selected, Pixel? Card, string? Rule, int Slot, DuelCards Visible) FirstPick(Frame frame, Pixel confirm,
         IReadOnlyList<TextHit> words, Func<string, string, bool> matches, LineReader? reader, CancellationToken token)
     {
-        var hud = new Hud(frame, frame.Content.Height / 720d, frame.Content.Center.X, frame.Content.Y);
+        var hud = FirstLayout(frame, confirm);
         using var image = reader == null ? null : frame.View();
         (int Priority, int Level, int Role) best = default;
         int bestIndex = -1, selected = -1;
@@ -86,7 +113,8 @@ public sealed partial record DuelBattle
             }
 
             // Require a single bright, downward selection marker above the cards.
-            int marker = hud.Color(center, 464).G;
+            // The OCR centre of the button can differ by a couple of pixels between engines.
+            int marker = Math.Max(hud.Color(center, 462).G, hud.Color(center, 464).G);
             if (marker > hud.Color(center, 455).G + 24 && marker > hud.Color(center, 470).G + 20)
             {
                 if (selected >= 0) return default;

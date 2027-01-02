@@ -77,6 +77,9 @@ public readonly record struct InputAction(
     // DurationMs covers movement. Hold still after pressing or before releasing a drag.
     public int DragStartHoldMs { get; init; }
     public int DragEndHoldMs { get; init; }
+    // Move without pressing again, only after a normally completed click.
+    public Pixel? MoveAfterClick { get; init; }
+    public const int AfterClickDelayMs = 200;
 
     public (int Start, int End) DragHolds(int remainingMs)
     {
