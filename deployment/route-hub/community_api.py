@@ -89,6 +89,29 @@ def validate_dashboard_screen(tab, path, obj, check, unique, label):
     check(placed == names, path)
 
 
+def check_payload(routine, check):
+    """The workshop stores routine as JSON. Match the client's 16-level document limit."""
+    import math
+    import re
+
+    def visit(value, depth):
+        if isinstance(value, (dict, list)):
+            check(depth <= 16, "routine")
+            if isinstance(value, dict):
+                for key in value:
+                    visit(key, depth)
+                value = value.values()
+            for child in value:
+                visit(child, depth + 1)
+        elif isinstance(value, str):
+            check(not re.search(r"[\ud800-\udfff\u202a-\u202e\u2066-\u2069]", value), "routine")
+        elif isinstance(value, float):
+            check(math.isfinite(value), "routine")
+
+    check(isinstance(routine, dict) and routine, "routine")
+    visit(routine, 2)
+
+
 def validate_routine(routine, spec, check):
     import re
 

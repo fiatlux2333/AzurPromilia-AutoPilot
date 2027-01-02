@@ -144,6 +144,7 @@ export default function CommunityReview({ api, admin, run, busy, revision, toast
       {queue.items.map(item => <section key={item.digest}>
         <div className="caption"><strong>{item.title} · {item.version}</strong><span>{status[item.state]}</span></div>
         <p>{item.id} · 投稿账号 {item.ownerName} #{item.owner} · 包内署名 {item.author} · 最低版本 {item.minHost} · {permissions(item.capabilities)}</p>
+        {item.workspace === 'chestRoute' && <small>{labelsByKey['hub.pluginRouteCheck']}</small>}
         <p>{item.description}</p>
         <small>{labelsByKey['hub.pluginSubmitted']} {new Date(item.submitted * 1000).toLocaleString('zh-CN')} · schema v{item.schemaVersion ?? 1} · {item.digest}</small>
         {item.reason && <p>审核意见 · {item.reason}</p>}

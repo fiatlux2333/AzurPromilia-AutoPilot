@@ -146,12 +146,14 @@ if call(g, root).get('community'):
         shutil.copytree(docs() / 'chest-direct', folder)
         manifest = folder / 'manifest.json'
         body = json.loads(manifest.read_bytes())
-        for version in ('1.0.9', '1.0.10'):
-            body.update(id='smoke.route', minHost='0.1.0', version=version)
+        catalog = prefix + 'catalog?schema=2&workspace=chestRoute'
+        key = catalog + '&host=0.2.13'
+        call(g, catalog + '&host=bad', code=422)
+        for version, minimum in [('1.0.9', '0.1.0'), ('1.0.10', '0.2.13')]:
+            body.update(id='smoke.route', minHost=minimum, version=version)
             manifest.write_text(json.dumps(body), encoding='utf8')
             package = build(folder)
             sha = call(u, prefix + 'submit', 'POST', files={'file': ('route.zip', package)})['digest']
-            key = prefix + 'catalog?schema=2&workspace=chestRoute'
             old = call(g, key)['packages']
             assert [p['version'] for p in old] == ([] if version == '1.0.9' else ['1.0.9'])
             assert [p['version'] for p in call(other, prefix + 'browse')['items']] == [p['version'] for p in old]
@@ -161,6 +163,13 @@ if call(g, root).get('community'):
             for query in ('', '?schema=2', '?workspace=chestRoute'):
                 assert not call(g, prefix + 'catalog' + query)['packages']
             current, = call(g, key)['packages']
+            assert current['minHost'] == minimum
+            for query in ('', '&host=0.2.9', '&host=0.2.11'):
+                assert not call(g, catalog + query)['packages']
+            assert call(g, catalog + '&host=0.2.12')['packages'][0]['version'] == '1.0.9'
+            compatible, = call(g, prefix + 'browse?host=0.2.12')['items']
+            assert compatible['version'] == '1.0.9' and compatible['minHost'] == '0.2.12' and not compatible['requiresUpdate']
+            assert call(g, prefix + 'browse?host=0.2.11')['items'][0]['requiresUpdate']
             assert 'saved' not in current and 'ownerName' not in current and 'submitted' not in current
             if version == '1.0.9':
                 call(other, prefix + 'favorite/smoke.route?active=true', 'PUT', json={})
@@ -175,4 +184,5 @@ if call(g, root).get('community'):
         call(other, prefix + 'favorite/smoke.route?active=false', 'PUT', json={})
         assert not call(other, prefix + 'browse')['items'][0]['saved']
         assert len(call(g, prefix + 'catalog')['blocked']) == 2
+        assert call(g, catalog + '&host=0.2.9')['blocked'] == call(g, key)['blocked']
     print('plugin public authors, admin-only review, previous version while pending, submission, approval, download, withdrawal and block OK')

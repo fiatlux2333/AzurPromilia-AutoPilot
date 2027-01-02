@@ -91,7 +91,9 @@ internal sealed partial class Shell
             Pixels("rightPx") / dpi.DpiScaleX, Pixels("bottomPx") / dpi.DpiScaleY);
         view.Visibility = Visibility.Visible;
         ClipHub(view);
-        var theme = body.GetProperty("theme").GetRawText();
+        var settings = System.Text.Json.Nodes.JsonObject.Create(body.GetProperty("theme"))!;
+        settings["pluginHost"] = Workbench.CommunityHost.ToString(3);
+        var theme = settings.ToJsonString();
         if (!first && theme == _hubTheme) return;
         _hubTheme = theme;
         if (!first)

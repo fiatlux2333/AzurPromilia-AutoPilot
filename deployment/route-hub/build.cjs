@@ -3,7 +3,6 @@ const fs = require('node:fs')
 const modules = path.resolve(__dirname, '../../web/node_modules')
 const esbuild = require(path.join(modules, 'esbuild'))
 process.chdir(__dirname)
-fs.copyFileSync('../../docs/workshop-plugin/plugin.schema.json', 'plugin.schema.json')
 fs.mkdirSync('site', { recursive: true })
 esbuild.buildSync({
   absWorkingDir: __dirname,

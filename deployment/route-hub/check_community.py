@@ -144,6 +144,16 @@ def main():
     validate(chest_meta, legacy)
     public_meta = dict(chest_meta, id="sample.route", minHost="0.1.0")
     validate(public_meta, direct, True)
+    future = dict(direct, routine=dict(direct["routine"], futureRoute={"offset": [1, 2, 3]}))
+    validate(public_meta, future, True, hub=True)
+    reject(lambda: validate(public_meta, future, True), "community.schema")
+    deep = json.loads("[" * 15 + "0" + "]" * 15)
+    for invalid in (None, {}, [], {"x": deep}, {"x": float("nan")}, {"x": "\ud800"}, {"x": "\u202e"}):
+        reject(lambda: validate(public_meta, dict(future, routine=invalid), True, hub=True), "community.schema")
+    for invalid in (dict(future, extra=1), dict(future, workspace="other"), dict(future, schemaVersion=1),
+                    dict(future, capabilities=["task.chests", "nav.goto"]), dict(future, capabilities=[]),
+                    dict(future, actions={"manual": dict(direct["actions"]["valley50"], sources=["workflow"])}), legacy):
+        reject(lambda: validate(public_meta, invalid, True, hub=True), "community.")
     reject(lambda: validate(public_meta, legacy, True), "community.localOnly")
     legacy.pop("workspace")
     reject(lambda: validate(public_meta, legacy, True), "community.localOnly")

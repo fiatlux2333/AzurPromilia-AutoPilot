@@ -8,6 +8,8 @@
     <ApplicationIcon>../../web/public/brand/star.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <AssemblyMetadata Include="CommunityPreviewHost" Value="$(CommunityPreviewHost)"
+        Condition="'$(ReleaseStage)' == 'alpha' and '$(CommunityPreviewHost)' != ''" />
     <ProjectReference Include="../Core/Core.csproj"/>
     <ProjectReference Include="../Community/ChestHost/ChestHost.csproj"/>
     <ProjectReference Include="../Windows/Windows.csproj"/>

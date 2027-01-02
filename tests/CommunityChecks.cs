@@ -237,6 +237,15 @@ internal static partial class Program
         string signals = Sample("world-signals");
         string nav = Sample("map-check"), patrolRequest = Sample("patrol-request");
         string direct = Sample("chest-direct");
+        var upcoming = JsonNode.Parse(direct)!;
+        upcoming["routine"]!["futureRoute"] = true;
+        var submitted = CommunityArchive.ParseSubmission(Package(upcoming.ToJsonString(), id: "author.route", minHost: "0.2.12"));
+        Reject(() => CommunityProgram.Parse(submitted.Program), "community.schema", "unsupported route field at install");
+        var release = Package(direct, id: "author.route", minHost: "0.2.12");
+        Reject(() => CommunityArchive.Parse(release, "azur-promilia", new Version(0, 2, 11), "zh-CN", true),
+            "pack.compatibility", "older release");
+        Check(CommunityProgram.Parse(CommunityArchive.Parse(release, "azur-promilia", new Version(0, 2, 12), "zh-CN", true)
+            .Program).Routine != null, "target release accepts the route");
         var chests = Read(direct);
         Check(chests.SchemaVersion == 2 && chests.Workspace == "chestRoute", "direct chest board");
         var rules = chests.Routine!;

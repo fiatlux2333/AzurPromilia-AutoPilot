@@ -26,8 +26,9 @@ export function usePluginPage(api, path, revision) {
   return { data: ready && result.data, placeholder, refresh: () => retry(n => n + 1) }
 }
 
-export default function CommunityCatalog({ api, host, nativeCatalog, saved, q, user, run, busy, toast, login, clear, browse, revision }) {
-  const { data, placeholder, refresh } = usePluginPage(api, '/plugins/browse', revision)
+export default function CommunityCatalog({ api, host, nativeCatalog, pluginHost, saved, q, user, run, busy, toast, login, clear, browse, revision }) {
+  const path = '/plugins/browse' + (pluginHost ? '?host=' + encodeURIComponent(pluginHost) : '')
+  const { data, placeholder, refresh } = usePluginPage(api, path, revision)
   if (placeholder) return placeholder
   const term = q.trim().toLowerCase()
   const items = data.items.filter(item => (!saved || item.saved) &&
@@ -62,7 +63,7 @@ export default function CommunityCatalog({ api, host, nativeCatalog, saved, q, u
           onClick={() => favorite(item)}><Heart size={17} fill={item.saved ? 'currentColor' : 'none'}/></button>
         {!host ? <a className="button compact primary" href={'/api/next/plugins/download/' + item.digest}
           download={item.id + '-' + item.version + '.zip'}><Download size={15}/>{labels['hub.pluginZipDownload']}</a> :
-          nativeCatalog ? <button className="button compact primary" disabled={busy}
+          nativeCatalog && !item.requiresUpdate ? <button className="button compact primary" disabled={busy}
             onClick={() => host.postMessage({ type: 'plugins', digest: item.digest })}>
             <Download size={15}/>{labels['hub.pluginInstall']}</button> : <small>{labels['hub.pluginOldClient']}</small>}
       </div>

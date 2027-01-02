@@ -1,15 +1,26 @@
 """Separate review queue for preview plugins. No items are inserted into legacy resources."""
 import json
+import re
 import time
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from app.auth import get_current_user, require_admin, require_user
-from app.community_pack import LIMIT, digest, read_plugin
+from app.community_pack import LIMIT, VERSION, digest, read_plugin
 from app.next_hub import names, store, plugin_author
 
 router = APIRouter(prefix="/api/next/plugins")
+LEGACY_HOST = "0.2.11"
+ROUTE_HOST = "0.2.12"
+
+
+def submission(data):
+    # Review, approval and submission share the same package and permission checks.
+    try:
+        return read_plugin(data, hub=True)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 def initialize():
@@ -37,10 +48,7 @@ def submit(file: UploadFile, user=Depends(require_user)):
     if not plugin_author(user):
         raise HTTPException(403, "当前账号没有社区插件投稿权限")
     data = file.file.read(LIMIT + 1)
-    try:
-        m, p, manifest = read_plugin(data)
-    except ValueError as error:
-        raise HTTPException(422, str(error)) from error
+    m, p, manifest = submission(data)
     key, version, sha = m["id"], m["version"], digest(data)
     uid = user["id"]
     item = {name: m[name] for name in ("id", "version", "title", "author", "description", "minHost")}
@@ -92,9 +100,12 @@ def submissions(user=Depends(require_user), page: Annotated[int, Query(ge=1, le=
             JOIN community_authors USING(id) WHERE {where} ORDER BY (state='pending') DESC, v.rowid DESC LIMIT ? OFFSET ?""",
             (*args, size + 1, (page - 1) * size)).fetchall()
     authors = names(row["owner"] for row in rows[:size])
-    return {"canSubmit": plugin_author(user), "hasMore": len(rows) > size, "items": [
-        dict(json.loads(row["meta"]), state=row["state"], owner=row["owner"], ownerName=authors.get(row["owner"]),
-             reason=row["reason"], submitted=row["submitted"]) for row in rows[:size]]}
+    items = []
+    for row in rows[:size]:
+        item = json.loads(row["meta"])
+        items.append(dict(item, minHost=minimum(item), state=row["state"], owner=row["owner"],
+                          ownerName=authors.get(row["owner"]), reason=row["reason"], submitted=row["submitted"]))
+    return {"canSubmit": plugin_author(user), "hasMore": len(rows) > size, "items": items}
 
 
 def version_order(row):
@@ -113,7 +124,7 @@ def inspect(sha: str, user=Depends(require_admin)):
         if previous:
             previous = db.execute("SELECT body FROM community_versions WHERE digest=?", (previous["digest"],)).fetchone()
     def details(data):
-        m, p, _ = read_plugin(data)
+        m, p, _ = submission(data)
         return {"manifest": m, "plugin": p}
     return {"current": details(row["body"]), "previous": details(previous["body"]) if previous else None}
 
@@ -135,7 +146,7 @@ def review(sha: str, body: Review, user=Depends(require_admin)):
         if body.state == "approved":
             if digest(row["body"]) != sha:
                 raise HTTPException(409, "投稿内容已变化")
-            read_plugin(row["body"])
+            submission(row["body"])
         elif not body.reason.strip():
             raise HTTPException(422, "请填写审核原因")
         db.execute("UPDATE community_versions SET state=?,reason=? WHERE digest=?", (body.state, body.reason, sha))
@@ -143,8 +154,22 @@ def review(sha: str, body: Review, user=Depends(require_admin)):
     return {"state": body.state}
 
 
-def published(db, schema, workspace):
+def release(value):
+    if not re.fullmatch(VERSION, value):
+        raise HTTPException(422, "minHost")
+    return tuple(map(int, value.split(".")))
+
+
+def minimum(item):
+    # Early development builds wrote their assembly version (0.1.0) to route packages.
+    if item.get("workspace") == "chestRoute" and release(item["minHost"]) < release(ROUTE_HOST):
+        return ROUTE_HOST
+    return item["minHost"]
+
+
+def published(db, schema, workspace, host, *, browse=False):
     packages, blocked = {}, []
+    supported = release(host) if host else None
     for row in db.execute("SELECT id,version,digest,meta,state,submitted FROM community_versions WHERE state IN ('approved','blocked')"):
         key = row["id"]
         if row["state"] == "blocked":
@@ -161,25 +186,30 @@ def published(db, schema, workspace):
             item["schemaVersion"] = version
         else:
             item.pop("schemaVersion", None)
-        order = version_order(row)
+        compatible = supported is None or release(minimum(item)) <= supported
+        if not compatible and not browse:
+            continue
+        if browse:
+            item.update(minHost=minimum(item), requiresUpdate=not compatible)
+        order = (compatible, version_order(row))
         if key not in packages or order > packages[key][0]:
             packages[key] = (order, item, row["submitted"])
     return packages, blocked
 
 
 @router.get("/catalog")
-def catalog(schema: str = "1", workspace: str = ""):
+def catalog(schema: str = "1", workspace: str = "", host: str = ""):
     # Keep the desktop protocol independent of account-specific workshop fields.
     with store() as db:
-        packages, blocked = published(db, schema, workspace)
+        packages, blocked = published(db, schema, workspace, host or LEGACY_HOST)
     return {"packages": [item for _, item, _ in packages.values()], "blocked": blocked}
 
 
 @router.get("/browse")
-def browse(user=Depends(get_current_user)):
+def browse(host: str = "", user=Depends(get_current_user)):
     uid = user["id"] if user else None
     with store() as db:
-        packages, _ = published(db, "2", "chestRoute")
+        packages, _ = published(db, "2", "chestRoute", host, browse=True)
         owners = {r["id"]: r["owner"] for r in db.execute("SELECT id,owner FROM community_authors") if r["id"] in packages}
         saved = {r[0] for r in db.execute("SELECT id FROM community_favorites WHERE uid=?", (uid,))}
     authors = names(owners.values())

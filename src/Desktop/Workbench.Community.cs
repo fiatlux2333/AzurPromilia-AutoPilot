@@ -1,3 +1,4 @@
+using System.Reflection;
 using Apap.Games.AzurPromilia;
 using Apap.Games.AzurPromilia.Vision;
 using Apap.Community.ChestHost;
@@ -99,7 +100,12 @@ internal sealed partial class Workbench
         if (offer.Package.Item.Capabilities.Contains("task.read")) _communityResults.Add(receipt);
     }
 
-    internal const string CommunityCatalogPath = "catalog?schema=2&workspace=chestRoute";
+    // A local alpha can target an upcoming SDK without changing the application updater's version.
+    private static readonly Version? PreviewHost = Version.TryParse(typeof(Workbench).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>().SingleOrDefault(x => x.Key == "CommunityPreviewHost")?.Value,
+        out var target) && target.Build >= 0 ? target : null;
+    internal static Version CommunityHost => PreviewHost ?? Build;
+    internal static string CommunityCatalogPath => "catalog?schema=2&workspace=chestRoute&host=" + CommunityHost.ToString(3);
     internal const string CommunityAddress = "https://ap.88480721.xyz/api/next/plugins/";
     private static readonly HttpClient CommunityWeb = new(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false })
     {
@@ -110,7 +116,7 @@ internal sealed partial class Workbench
 
     private (CommunityItem Item, CommunityProgram Program) InspectCommunity(byte[] data, bool hub)
     {
-        var archive = CommunityArchive.Parse(data, GameLibrary.GameId, Build, _settings.GameLocale, hub);
+        var archive = CommunityArchive.Parse(data, GameLibrary.GameId, CommunityHost, _settings.GameLocale, hub);
         var m = archive.Manifest;
         var program = CommunityProgram.Parse(archive.Program);
         if (hub && program.Capabilities.Contains("task.chests") &&

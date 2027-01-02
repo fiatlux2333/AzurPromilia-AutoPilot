@@ -16,6 +16,9 @@ else:
     import community_api
 
 LIMIT = 512 * 1024
+TEMPLATES = ("material-plan", "codex-list", "home-drafts", "world-ready", "scene-guide", "world-signals",
+             "map-check", "patrol-request", "goto-check", "patrol-followup", "reward-check", "dashboard-map",
+             "material-run", "home-assistant", "chest-direct")
 FILES = ("manifest.json", "plugin.json")
 VERSION = r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}"
 IDENT = r"[a-zA-Z][a-zA-Z0-9_]{0,31}"
@@ -423,7 +426,7 @@ def plan_permissions(plans):
     return required
 
 
-def validate(m, p, public=False):
+def validate(m, p, public=False, *, hub=False):
     obj(m, FILES[0], "id", "version", "title", "author", "description", "type", "game", "minHost", "mapId", "locale", "files")
     for key in ("id", "version", "minHost", "author", "title", "description"):
         label(m[key], key, 500 if key == "description" else 80)
@@ -460,8 +463,11 @@ def validate(m, p, public=False):
     if "routine" in p:
         check(version == 2 and p.get("workspace") == "chestRoute", "routine")
         keys.append("routine")
-        spec = parse((docs() / "plugin.schema.json").read_bytes())["$defs"]["routeRoutine"]
-        community_api.validate_routine(p["routine"], spec, check)
+        if hub:
+            community_api.check_payload(p["routine"], check)
+        else:
+            spec = parse((docs() / "plugin.schema.json").read_bytes())["$defs"]["routeRoutine"]
+            community_api.validate_routine(p["routine"], spec, check)
     if "workspace" in p:
         keys.append("workspace")
         check(p["workspace"] == "chestRoute" and "actions" in p and "presets" not in p and "plans" not in p and "view" not in p, "workspace")
@@ -512,7 +518,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def read_plugin(data, public=True):
+def read_plugin(data, public=True, *, hub=False):
     check(len(data) <= LIMIT, "ZIP", "archive")
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -525,7 +531,7 @@ def read_plugin(data, public=True):
         raise ValueError("community.archive · ZIP") from exc
     m, p = parse(manifest), parse(body)
     check(obj(m, FILES[0]).get("files") == {FILES[1]: digest(body)}, FILES[1], "digest")
-    validate(m, p, public)
+    validate(m, p, public, hub=hub)
     return m, p, digest(manifest)
 
 
@@ -542,11 +548,6 @@ def build(folder):
         for name, data in zip(FILES, (json.dumps(m, ensure_ascii=False, indent=2).encode(), body)):
             z.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
     return buf.getvalue()
-
-
-TEMPLATES = ("material-plan", "codex-list", "home-drafts", "world-ready", "scene-guide", "world-signals",
-             "map-check", "patrol-request", "goto-check", "patrol-followup", "reward-check", "dashboard-map",
-             "material-run", "home-assistant", "chest-direct")
 
 def docs():
     local = Path(__file__).resolve().with_name("workshop-plugin")

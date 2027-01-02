@@ -256,6 +256,7 @@ function App() {
   const [submission, submitted] = use(0)
   const [destination, afterLogin] = use(null)
   const [nativeCatalog, setNativeCatalog] = use(false)
+  const [pluginHost, setPluginHost] = use('')
   const [nativePicker, setNativePicker] = use(false)
   const [items, set] = use([]),
     [list, layout] = use(localStorage.hubView === 'list'),
@@ -396,6 +397,7 @@ function App() {
         root.theme = data.theme
         root.palette = data.palette
         setNativeCatalog(data.pluginCatalog === true)
+        setPluginHost(data.pluginHost || '0.2.11')
         setNativePicker(data.pluginPicker === true)
       }
       if (data.type === 'publish') {
@@ -1061,7 +1063,7 @@ function App() {
             ) : tab === 4 ? (
               <div className="panel adminbox">{adminRows.length ? adminRows : <p>暂无内容</p>}</div>
             ) : plugins ? (
-              <CommunityCatalog key={tab} api={api} host={host} nativeCatalog={nativeCatalog} saved={tab === 2}
+              <CommunityCatalog key={tab} api={api} host={host} nativeCatalog={nativeCatalog} pluginHost={pluginHost} saved={tab === 2}
                 user={user} revision={revision} q={q} clear={clear} run={run} busy={busy} toast={toast}
                 login={() => show('account')} browse={() => go(1)} />
             ) : !shown.length ? (
