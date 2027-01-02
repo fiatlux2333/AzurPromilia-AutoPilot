@@ -12,6 +12,7 @@ internal sealed partial class Shell
     private static readonly string[] HubTabs = ["routes", "plugins", "favorites", "published"];
     private WebView2? _hub;
     private bool _hubReady;
+    private int _hubNavigation;
     private string? _hubTheme;
     private int _hubRadiusPx;
     private (int Width, int Height, int Radius) _hubClip;
@@ -131,7 +132,9 @@ internal sealed partial class Shell
             Pixels("rightPx") / dpi.DpiScaleX, Pixels("bottomPx") / dpi.DpiScaleY);
         view.Visibility = Visibility.Visible;
         ClipHub(view);
-        var theme = body.GetProperty("theme").GetRawText();
+        var settings = System.Text.Json.Nodes.JsonObject.Create(body.GetProperty("theme"))!;
+        settings["pluginHost"] = Workbench.CommunityHost.ToString(3);
+        var theme = settings.ToJsonString();
         if (!first && theme == _hubTheme) return;
         _hubTheme = theme;
         if (!first)
@@ -162,6 +165,7 @@ internal sealed partial class Shell
                 if (!e.Cancel)
                 {
                     _hubReady = false;
+                    _hubNavigation++;
                     HubEvent(new { type = "loading" });
                 }
             };
@@ -191,13 +195,30 @@ internal sealed partial class Shell
                     var msg = doc.RootElement;
                     if (msg.ValueKind != JsonValueKind.Object || !msg.TryGetProperty("type", out var type) ||
                         type.ValueKind != JsonValueKind.String) return;
-                    if (type.GetString() == "ready")
+                    var kind = type.GetString();
+                    // The tab can attach before the community page signals readiness.
+                    if (kind == "susuTab") { HubEvent(msg); return; }
+                    if (kind == "ready")
                     {
                         _hubReady = true;
                         core.PostWebMessageAsJson(_hubTheme!);
                     }
-                    else if (type.GetString() != "susuTab" &&
-                        (!_hubReady || !view.IsVisible || type.GetString() is not ("choose" or "import" or "susu"))) return;
+                    else if (!_hubReady || !view.IsVisible) return;
+                    else if (kind == "choosePlugin")
+                    {
+                        if (msg.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String &&
+                            id.TryGetGuid(out var request)) _ = ChoosePluginAsync(core, request, _hubNavigation);
+                        return;
+                    }
+                    else if (kind == "plugins")
+                    {
+                        // A remote card can focus a catalog entry, never start a download or approve it.
+                        var digest = msg.TryGetProperty("digest", out var value) && value.ValueKind == JsonValueKind.String
+                            ? value.GetString() : null;
+                        HubEvent(new { type = "plugins", focus = PackFiles.IsHash(digest) ? digest : null });
+                        return;
+                    }
+                    else if (kind is not ("choose" or "import" or "susu")) return;
                     HubEvent(msg);
                 }
                 catch (JsonException) { }

@@ -163,6 +163,8 @@ function handleMessage({ data }: MessageEvent) {
   if (!data || typeof data !== 'object') return
   if (data.event === 'hub') {
     window.dispatchEvent(new CustomEvent('apap-hub', { detail: data.value }))
+  } else if (data.event === 'sessionRelease') {
+    window.dispatchEvent(new Event('apap-session-release'))
   } else if (data.event === 'controlEpoch') {
     if (Number.isInteger(data.epoch) && (controlEpoch === undefined || data.epoch > controlEpoch)) controlEpoch = data.epoch
   } else if (data.event === 'tick') {
@@ -200,16 +202,17 @@ export function request<K extends keyof Commands>(
   const epoch = controlEpoch
   const id = crypto.randomUUID()
   const body = args[0] ?? {}
+  const mouseQuery = command === 'sessionMouse'
   const readOnly = timedReads.has(command) || (command === 'workshop' && 'refresh' in body && body.refresh === false)
   return new Promise((resolve, reject) => {
     // 急停只发一次。回执超时后忽略迟到的回包，由只读查询返回实际状态。
     const timeout = command === 'stop' ? setTimeout(() => {
       if (!pending.delete(id)) return
       request('ping').then(snapshot => resolve(snapshot as Commands[K][1]), reject)
-    }, 5_000) : readOnly ? setTimeout(() => {
+    }, 5_000) : readOnly || mouseQuery ? setTimeout(() => {
       pending.delete(id)
       reject(new Error('shell.timeout'))
-    }, 180_000) : undefined
+    }, mouseQuery ? 1500 : 180_000) : undefined
     pending.set(id, reply => {
       clearTimeout(timeout)
       pending.delete(id)

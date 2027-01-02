@@ -1,16 +1,30 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { desktop, request } from './bridge'
+import { desktop, request, useActive } from './bridge'
 import { Dialog, report } from './ui'
 import { mapName, message, t } from './text'
 import type { Route } from './model'
 import { useWorkspace } from './workspace'
 import Workshop from './Workshop'
+import Community from './Community'
 import SusuRoutes from './SusuRoutes'
+import './plugins.css'
 
 const communityTabs = ['routes', 'plugins', 'favorites', 'published'] as const
 
 export default function ResourceHub({ installed, susu }: { installed: boolean; susu: boolean }) {
-  const { home, go, shareId, setShareId, refreshRoutes } = useWorkspace()
+  const { home, go, shareId, setShareId, refreshRoutes, start, starting, disabledPlugins,
+    japanese, savingSettings, resources, catalogRequest, setCatalogRequest } = useWorkspace()
+  const locked = useActive() || starting || savingSettings || resources.installing
+  const [ready, setReady] = useState(false)
+  const [plugins, showPlugins] = useState(false)
+  const [focus, focusVersion] = useState<string>()
+  const [packs, showPacks] = useState(false)
+  useEffect(() => {
+    if (!ready || installed || susu || catalogRequest === undefined) return
+    focusVersion(catalogRequest)
+    setCatalogRequest(undefined)
+    showPlugins(true)
+  }, [ready, installed, susu, catalogRequest, setCatalogRequest])
   const slot = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useState<'choose' | 'import' | ''>('')
   const [routes, setRoutes] = useState<Route[]>([])
@@ -18,9 +32,9 @@ export default function ResourceHub({ installed, susu }: { installed: boolean; s
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState('')
   const [retry, reload] = useState(0)
-  const [ready, setReady] = useState(false)
   const [susuTab, setSusuTab] = useState(false)
   const [communityTab, setCommunityTab] = useState<typeof communityTabs[number]>()
+  const browsing = !installed && !susu && !plugins
   const local = home?.routes.filter(r => r.source === 'local') ?? []
   const share = useRef(shareId)
   const modal = useRef(false)
@@ -38,7 +52,7 @@ export default function ResourceHub({ installed, susu }: { installed: boolean; s
         return
       }
       if (value?.type === 'susuTab') { setSusuTab(value.attached === true); return }
-      if (value?.type === 'susu') { openSusu.current('susu'); return }
+      if (!modal.current && value?.type === 'susu') { openSusu.current('susu'); return }
       if (value?.type === 'ready') {
         fail('')
         setReady(true)
@@ -50,6 +64,9 @@ export default function ResourceHub({ installed, susu }: { installed: boolean; s
           if (!active) return
           return request('hubView', { action: 'send', message: { type: 'publish', routes: [route] } })
         }).catch(e => { if (active) report(e) })
+      } else if (!modal.current && value?.type === 'plugins') {
+        focusVersion(value.focus)
+        showPlugins(true)
       } else if (!modal.current && value?.type === 'choose') {
         select([])
         setMode('choose')
@@ -70,7 +87,7 @@ export default function ResourceHub({ installed, susu }: { installed: boolean; s
   }, [retry, setShareId])
 
   useLayoutEffect(() => {
-    modal.current = !!mode
+    modal.current = !!mode || !browsing
     if (!desktop) return
     const element = slot.current!
     const panel = element.closest('main')!
@@ -83,12 +100,12 @@ export default function ResourceHub({ installed, susu }: { installed: boolean; s
       // Round margins inward in device pixels. Never rescale them by the last reported viewport.
       const inset = (css: number) => Math.ceil(css * devicePixelRatio)
       const { palette, theme } = document.documentElement.dataset
-      const hidden = installed || susu || !rect.width || !rect.height || mode || error || document.querySelector('.shade, :popover-open')
+      const hidden = !browsing || !rect.width || !rect.height || mode || error || document.querySelector('.shade, :popover-open')
       void request('hubView', hidden ? { action: 'hide' } :
         { action: 'show', leftPx: inset(rect.left), topPx: inset(rect.top),
           rightPx: inset(root.right - rect.right), bottomPx: inset(root.bottom - rect.bottom),
           radiusPx: inset(radius),
-          theme: { type: 'theme', palette, theme } })
+          theme: { type: 'theme', palette, theme, pluginCatalog: true, pluginPicker: true } })
         .catch(() => { if (active) fail(t('hub.unavailable')) })
     }
     const sizes = new ResizeObserver(position)
@@ -109,19 +126,19 @@ export default function ResourceHub({ installed, susu }: { installed: boolean; s
       observer.disconnect()
       dialogs.disconnect()
     }
-  }, [installed, susu, mode, error, retry])
+  }, [browsing, mode, error, retry])
 
   useEffect(() => {
-    if (!desktop || !ready || installed || susu || communityTab === undefined) return
+    if (!desktop || !ready || !browsing || communityTab === undefined) return
     setCommunityTab(undefined)
     void request('hubView', { action: 'tab', tab: communityTab }).catch(report)
-  }, [ready, installed, susu, communityTab])
+  }, [ready, browsing, communityTab])
 
   useEffect(() => {
-    if (!desktop || ready || error) return
+    if (!desktop || !browsing || ready || error) return
     const timer = window.setTimeout(() => fail(t('hub.unavailable')), 90000)
     return () => window.clearTimeout(timer)
-  }, [ready, retry, error])
+  }, [browsing, ready, retry, error])
 
   async function finish(accept: boolean) {
     if (busy) return
@@ -147,8 +164,20 @@ export default function ResourceHub({ installed, susu }: { installed: boolean; s
 
   const choosing = mode === 'choose'
   return <>
-    {installed && <Workshop />}
-    <div className="hub-community" hidden={installed}>
+    {installed && <div className="installed-library">
+      <div className="segments">
+        <button aria-pressed={!packs} onClick={() => showPacks(false)}>{t('community.title')}</button>
+        <button aria-pressed={packs} onClick={() => showPacks(true)}>{t('hub.pluginResources')}</button>
+      </div>
+      {packs ? <Workshop /> : <div className="page page-scroll plugins">
+        <Community key={String(japanese)} locked={locked} start={start} disabled={disabledPlugins}/>
+      </div>}
+    </div>}
+    {!installed && !susu && plugins && <div className="page page-scroll plugins">
+      <button className="button" onClick={() => { focusVersion(undefined); showPlugins(false) }}>{t('community.back')}</button>
+      <Community key={String(japanese)} locked={locked} start={start} disabled={disabledPlugins} workshop focus={focus}/>
+    </div>}
+    <div className="hub-community" hidden={!browsing && !susu}>
       {(susu || !ready) && <nav className="hub-community-tabs" aria-label={t('hub.browse')}>
         {communityTabs.map((key, index) => <div key={key}>
           <button aria-current={!susu && index === 0 ? 'page' : undefined} disabled={!susu && index !== 0}

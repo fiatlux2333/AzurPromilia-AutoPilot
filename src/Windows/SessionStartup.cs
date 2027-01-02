@@ -8,6 +8,17 @@ namespace Apap.Windows;
 
 public enum StartupStage { Check, Guard, Credentials, Startup, Rdp, Logon, Desktop, Detach, RestoreViewer, Reconnect, VerifyViewer, Worker, Handshake, Game }
 
+internal readonly record struct DesktopProcess(int Session, int Pid, long Created)
+{
+    internal bool Check(HashSet<DesktopProcess> baseline, bool capture)
+    {
+        if (!capture) return Created > 0 && baseline.Contains(this);
+        // An unreadable identity cannot exempt a process during unknown-ID cleanup.
+        if (Created > 0) baseline.Add(this);
+        return true;
+    }
+}
+
 internal readonly record struct ChildSlot(uint Id, int Sessions, int Processes)
 {
     internal string? Recheck(uint current, ChildSlot? previous) => current == uint.MaxValue ? null :

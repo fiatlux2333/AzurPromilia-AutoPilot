@@ -17,8 +17,16 @@ internal sealed partial class Workbench
     private int _downloadingSusu;
     private string SusuFile => Path.Combine(_root, "cache", "susu-routes.json");
 
-    private int? CountSusuSegments(SusuSegmentSelection[]? segments) => _susu is { } catalog
-        ? segments?.Count(s => catalog.Routes.Any(r => r.Id == s.RouteId && s.Segment < r.SegmentCount)) ?? 0 : null;
+    private (OverlayOptions Options, bool? SusuOverlayEnabled, int? SusuCount) OverlaySnapshot()
+    {
+        var profiles = _overlayOptions;
+        var segments = profiles.SusuSegments;
+        var options = DisplayOverlay(profiles) with { SusuSegments = segments, SusuProfile = null };
+        bool? enabled = profiles.SusuProfile is { } preset ? preset.Enabled && preset.Mini : null;
+        int? count = _susu is { } catalog
+            ? segments?.Count(s => catalog.Routes.Any(r => r.Id == s.RouteId && s.Segment < r.SegmentCount)) ?? 0 : null;
+        return (options, enabled, count);
+    }
 
     private void LoadSusu()
     {

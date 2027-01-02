@@ -92,7 +92,7 @@ static async Task<int> Inspect(string[] args)
     string? models = Option(args, "--models");
     bool boxesOnly = !cropped && args.Contains("--combat-boxes");
     using var sensor = cropped || boxesOnly ? null : new GameVision(root, locale, GameDevice.ReadTextAsync, models,
-        ocrEngine: models is not null ? "onnx" : "windows");
+        ocrEngine: Option(args, "--ocr") ?? (models is not null ? "onnx" : "windows"));
     int failures = 0, count = 0;
     foreach (var path in Inputs(input))
     {
@@ -145,6 +145,7 @@ static async Task<int> Inspect(string[] args)
             else
             {
                 scene = await sensor!.ObserveAsync(frame, Option(args, "--previous"), Option(args, "--target"), CancellationToken.None,
+                    args.Contains("--boss-challenges") ? TeleportRead.Challenges :
                     args.Contains("--boss-detail") ? TeleportRead.Boss :
                     args.Contains("--node-options") ? TeleportRead.Options : TeleportRead.None,
                     farm: args.Contains("--farm"));
@@ -169,6 +170,7 @@ static async Task<int> Inspect(string[] args)
                 var center = frame.Content.Center;
                 Emit(new { file, scene?.Page, scene?.Overlay, button = scene?.Hits.ContainsKey("teleport"),
                     title = scene?.Hits.ContainsKey("teleportTitle"), origin = fix?.Unproject(center),
+                    scene?.Challenges, fix?.Inliers,
                     options = scene?.Interactions.Length,
                     projected = anchor is { } point ? fix?.Project(point) : null, elapsedMs });
             }

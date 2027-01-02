@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, CircleCheck, Monitor, Volume1, Volume2, VolumeX } from 'lucide-react'
 import { currentControlEpoch, receive, request, useActive, useSnapshot } from './bridge'
-import type { GameVolume, SessionCheck, Settings } from './model'
+import { sessionControlAction, sessionMouseHint, type GameVolume, type MouseStatus, type SessionAction, type SessionCheck, type Settings } from './model'
 import { t, windowsDetail } from './text'
 import { Dialog, notify, report, Switch } from './ui'
 import { useWorkspace } from './workspace'
@@ -234,6 +234,40 @@ function SessionVolume() {
   </div>
 }
 
+function SessionMouse({ interactive }: { interactive: boolean }) {
+  const [state, setState] = useState<MouseStatus>()
+  useEffect(() => {
+    if (!interactive) return
+    let disposed = false, polling = false
+    async function refresh() {
+      if (polling || document.hidden) return
+      polling = true
+      try {
+        const next = await request('sessionMouse')
+        if (!disposed) setState(old =>
+          old?.captured === next.captured && old.reason === next.reason && old.windowCursor === next.windowCursor ? old : next)
+      } catch {
+        if (!disposed) setState(undefined)
+      } finally { polling = false }
+    }
+    void refresh()
+    const timer = window.setInterval(refresh, 250)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+      setState(undefined)
+    }
+  }, [interactive])
+
+  const action = t(interactive ? 'session.hide' : 'session.preview')
+  return <output className="session-mouse" data-captured={interactive && state?.captured && !state.reason}
+    data-failed={interactive && state?.reason === 'mouse.turnFailed'}>
+    {interactive && <span>{t(sessionMouseHint(state))}</span>}
+    <span>{interactive && state?.reason === 'mouse.hook' ? t('session.releaseButton') :
+      t('session.shortcut', { action })}</span>
+  </output>
+}
+
 export function SessionWindow() {
   const { sessionLogin, starting } = useWorkspace()
   const snapshot = useSnapshot()
@@ -244,17 +278,58 @@ export function SessionWindow() {
   const [busy, setBusy] = useState(false)
   const login = useRef(sessionLogin && snapshot?.state === 'idle' && !starting)
   const hidden = useRef(false)
+  const control = useRef(false)
+  const pending = useRef<{ action: SessionAction } | null>(null)
+  const launching = useRef(false)
+
+  function commitControl(value: boolean) {
+    control.current = value
+    setInteractive(value)
+  }
+
+  useLayoutEffect(() => {
+    function change(input: 'toggle' | 'release') {
+      if (hidden.current) return
+      const current = pending.current?.action ?? (launching.current ? 'launch' : null)
+      const action = sessionControlAction(input, control.current, current, starting)
+      if (action === 'released') {
+        // Native hand-back already locked the viewer. Invalidate a late take
+        // reply without sending another command or interrupting a launch.
+        pending.current = null
+        commitControl(false)
+        setBusy(launching.current)
+      } else if (action) void act(action)
+    }
+    function toggle(event: KeyboardEvent) {
+      if (event.code !== 'F12' || !event.isTrusted || event.defaultPrevented || event.isComposing ||
+        event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || document.hidden ||
+        document.querySelector('[role="dialog"],dialog[open]') || event.target instanceof HTMLElement &&
+        (event.target.isContentEditable || event.target.matches('textarea,select,input:not([type=range])'))) return
+      event.preventDefault()
+      if (!event.repeat) change('toggle')
+    }
+    function release() { change('release') }
+    window.addEventListener('keydown', toggle)
+    window.addEventListener('apap-session-release', release)
+    return () => {
+      window.removeEventListener('keydown', toggle)
+      window.removeEventListener('apap-session-release', release)
+    }
+  }, [starting])
 
   useLayoutEffect(() => {
     function hide() {
       hidden.current = true
+      pending.current = null
+      control.current = false
       bounds.current = undefined
       void request('sessionView', { x: 0, y: 0, width: 0, height: 0, interactive: false }).catch(report)
     }
     function show() {
       if (!hidden.current) return
       hidden.current = false
-      setInteractive(false)
+      commitControl(false)
+      setBusy(launching.current)
     }
     hidden.current = false
     window.addEventListener('pageshow', show)
@@ -277,17 +352,17 @@ export function SessionWindow() {
     function update() {
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
-        if (hidden.current) return
+        if (hidden.current || pending.current) return
         const next = viewBounds(element)
         const old = bounds.current
         if (old && old.x === next.x && old.y === next.y && old.width === next.width && old.height === next.height) return
         bounds.current = next
         const visible = next.width > 0 && next.height > 0
-        if (!visible) setInteractive(false)
-        void request('sessionView', { ...next, interactive: visible && interactive }).catch(error => {
+        if (!visible) commitControl(false)
+        void request('sessionView', { ...next, interactive: visible && control.current }).catch(error => {
           if (bounds.current !== next) return
           bounds.current = undefined
-          setInteractive(false)
+          commitControl(false)
           report(error)
         })
       }, 100)
@@ -307,26 +382,40 @@ export function SessionWindow() {
     }
   }, [interactive, busy])
 
-  async function act(action: 'take' | 'release' | 'resume' | 'launch') {
+  async function act(action: SessionAction) {
+    if (hidden.current || !slot.current) return
+    if (action !== 'release' && (pending.current || launching.current)) return
+    const command = { action }
+    if (action === 'launch') launching.current = true
+    else pending.current = command
     const clicked = currentControlEpoch()
     setBusy(true)
     try {
       if (action === 'launch') await request('sessionLaunch')
       else {
-        const next = viewBounds(slot.current!)
-        await request('sessionView', { ...next, interactive: action === 'take' })
-        if (hidden.current) return
+        const next = viewBounds(slot.current)
         bounds.current = next
-        setInteractive(action === 'take' && next.width > 0 && next.height > 0)
+        if (action === 'release') commitControl(false)
+        // Only a takeover may grant control. A later layout update cannot restore it.
+        await request('sessionView', action === 'take'
+          ? { ...next, interactive: true, take: true }
+          : { ...next, interactive: false })
+        if (pending.current !== command || hidden.current || bounds.current !== next) return
+        commitControl(action === 'take' && next.width > 0 && next.height > 0)
         if (action === 'resume' && slot.current && clicked === currentControlEpoch()) receive(await request('resume'))
       }
     } catch (error) {
       if (action !== 'launch') {
+        if (pending.current !== command) return
         bounds.current = undefined
-        setInteractive(false)
+        commitControl(false)
       }
       report(error)
-    } finally { setBusy(false) }
+    } finally {
+      if (action === 'launch') launching.current = false
+      else if (pending.current === command) pending.current = null
+      setBusy(launching.current || !!pending.current)
+    }
   }
   return <section className="session-window">
     <div className="session-actions">
@@ -346,6 +435,7 @@ export function SessionWindow() {
       <output>{scale}%</output>
       <button type="button" className="button" disabled={busy || scale === 100}
         onClick={() => setScale(100)}>{t('session.fit')}</button>
+      <SessionMouse interactive={interactive} />
     </div>
     <small>{t('session.active')}</small>
   </section>
