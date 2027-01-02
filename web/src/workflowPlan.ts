@@ -14,7 +14,7 @@ export type Report = { succeeded: number; failed: number; retries: number; exclu
   recent?: ModuleLog[] }
 export const utilityKinds = ['egg', 'dailyChests', 'home', 'daily', 'mail', 'worldLevel', 'duel'] as const satisfies readonly Kind[]
 export const duelModes = ['matches', 'win', 'map', 'daily', 'weekly'] as const
-export const defaultDuel = { fill: false, replace: false, claim: false, lossLimit: 2 }
+export const defaultDuel = { fill: false, replace: true, claim: false, lossLimit: 2 }
 const regions: { id: string; levelShape?: string; maxLevel?: number }[] = catalog.maps
 export const worldMaps = regions.filter(m => m.levelShape).map(m => m.id)
 export const levelNames = catalog.levels

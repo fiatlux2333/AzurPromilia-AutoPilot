@@ -105,10 +105,10 @@ test('farm rotation preserves long attacks, slot changes and bounded waits', () 
 
 test('duel modes and explicit roster permissions survive queues, workflows and route-free playlists', () => {
   const start = row('duel')
-  const duel = { fill: false, replace: false, claim: false, lossLimit: 2 }
+  const duel = { fill: false, replace: true, claim: false, lossLimit: 2 }
   const one = { plugin: 'duel', category: 'matches', quantity: 1, routeId: '', rounds: 1, resume: false, duel }
   assert.deepEqual(compile(plan(start), [], '').jobs, [one])
-  const jobs = [one, { ...one, category: 'win', quantity: 4, duel: { ...duel, replace: true } },
+  const jobs = [one, { ...one, category: 'win', quantity: 4, duel: { ...duel, replace: false } },
     { ...one, category: 'map', quantity: 99, duel: { ...duel, fill: true, claim: true, lossLimit: 9 } },
     { ...one, category: 'daily' }, { ...one, category: 'weekly', quantity: 7 }]
   assert.deepEqual(parseQueue(JSON.stringify(jobs)), { jobs, issue: '' })

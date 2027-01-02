@@ -1,5 +1,6 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Base;
 using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Plugins.KiboDuel;
@@ -19,11 +20,14 @@ public sealed class DuelActivity(GameSession game, Job job, RunJournal journal) 
     private readonly DuelOptions _options = job.Duel ?? new();
     private readonly DuelProgress _progress = new(job, journal);
     private readonly DuelMap? _map = job.Category == "map" ? new(job.Duel ?? new()) : null;
-    private bool _playing, _settled, _metOpponent, _replacing;
+    private bool _playing, _settled, _metOpponent;
     private bool _editing, _claiming, _receipt;
     private int _emptyBeforeDrag, _attempts, _rewards;
-    private long _until, _roundUntil;
-    private (string Status, int State, string? Area, int? Tier, bool Picker) _lastAction;
+    private DuelBattle? _deployment;
+    private long _until, _roundUntil, _approachAt, _interactAt, _retryDeployAt;
+    private int _searchTurns, _steps;
+    private bool _launched;
+    private (string Status, int State, string? Area) _lastAction;
     private string _waiting = "duel.needLobby";
     private string Detail => $"mode={job.Category} played={_progress.Played} wins={_progress.Wins} " +
         $"skipped={_map?.SkippedOpponents ?? 0} rewards={_rewards}";
@@ -31,8 +35,9 @@ public sealed class DuelActivity(GameSession game, Job job, RunJournal journal) 
     public void Reset(long releasedAt)
     {
         game.Reset();
+        _map?.EndTeleport();
         // Reobserve after a pause, retaining the pending drag, replacement or result.
-        _until = _roundUntil = 0;
+        _until = _roundUntil = _approachAt = 0;
         _attempts = 0;
     }
 
@@ -45,23 +50,36 @@ public sealed class DuelActivity(GameSession game, Job job, RunJournal journal) 
         var scene = await game.ObserveAsync(frame, run, cancel, duel: true).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         if (game.BlockedReason is { } reason) return Stop(run, reason);
+        long now = run.NowMs - run.InputWaitMs;
         if (game.InterruptionReason == "device.focus")
         {
+            // A short focus loss during travel keeps the original confirmation deadline.
+            if (_map?.AwaitingTeleport == true && now < _until) return StepResult.Continue;
+            _map?.EndTeleport();
             _attempts = 0;
-            _roundUntil = 0;
+            _roundUntil = _approachAt = 0;
             return StepResult.Continue;
         }
-        long now = run.NowMs - run.InputWaitMs;
         if (_roundUntil == 0)
         {
+            if (_lastAction.Status == "duel.map.waitSelection") _lastAction = default;
             _roundUntil = now + (_playing ? 360000 : 180000);
             _until = _playing ? _roundUntil : now + 30000;
         }
         if (now >= _roundUntil || now >= _until) return Stop(run, _waiting);
+        if (scene == null && _playing && run.Live.Page == "ap.unknown" && run.Live.Status.StartsWith("duel.", StringComparison.Ordinal))
+            return Wait(run, "duel.waitBattle");
         if (scene == null || frame == null || !game.IsCurrent(frame) || frame.Sequence != scene.FrameId ||
             scene.FrameId == run.LastCommandFrame) return StepResult.Continue;
         if (scene.Overlay == "ap.cost" || scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("transportCost"))
+        {
+            _map?.EndTeleport();
             return Wait(run, "session.protected", "session.protected");
+        }
+        // The ordinary map can appear briefly between the travel request and the world.
+        if (_map?.AwaitingTeleport == true && scene.Page is "ap.map" or "ap.region")
+            return Wait(run, "duel.map.arriving", "duel.map.teleportUnconfirmed");
+        if (scene.DuelMap == null && scene.Overlay != "ap.unknown") _map?.EndTeleport();
         if (scene.Overlay != null || scene.InCombat) return Wait(run, "duel.recheck");
 
         if (scene.Page is "ap.duelVictory" or "ap.duelDefeat") return Settle(scene, run);
@@ -75,9 +93,11 @@ public sealed class DuelActivity(GameSession game, Job job, RunJournal journal) 
         if (!_playing && scene.Page is "ap.world" or "ap.map" or "ap.region" or "ap.duelCenter" or "ap.duelMap")
             _settled = _metOpponent = false;
 
+        if (_map?.Exhausted == true) return LeaveMap(scene, run);
         if (_progress.Finished && scene.Page is "ap.world" or "ap.map" or "ap.region" or "ap.duelLobby" or "ap.duelMap" or "ap.duelCenter")
         {
-            if (!_options.Claim) return CompleteGoal(run);
+            if (_map == null) return CompleteGoal(run);
+            if (!_options.Claim) return LeaveMap(scene, run);
             return Navigate(scene, run);
         }
         if (scene.Page is "ap.duelFirst" or "ap.duelBattle")
@@ -87,19 +107,31 @@ public sealed class DuelActivity(GameSession game, Job job, RunJournal journal) 
             {
                 _playing = true;
                 _settled = false;
-                _until = _roundUntil = now + 360000;
+                _roundUntil = now + 360000;
                 _waiting = "duel.unconfirmed";
                 run.Stage(run.Live with { Status = "duel.playing" }, Detail);
             }
+            _until = _roundUntil;
             return scene.Battle is { } battle ? Battle(scene, run, battle) : First(scene, run);
         }
-        if (_playing || _progress.Finished) return Wait(run, "duel.waitResult");
-        if (scene.Page == "ap.duelLobby" && _map?.TargetName is { } target)
+        if (_playing && scene.Page is "ap.world" or "ap.duelLobby" or "ap.duelMap" or "ap.duelCenter")
         {
-            if (!MatchesOpponent(target, scene)) return Wait(run, "duel.waitOpponent", "duel.map.noNpc");
+            // A user may already have left the result screen during a pause.
+            _until = Math.Min(_until, now + 30000);
+            return Wait(run, "duel.waitResult", "duel.missedResult");
+        }
+        if (_playing || _progress.Finished) return Wait(run, "duel.waitResult");
+        if (scene.Page == "ap.duelLobby" && _map is { HasTarget: true })
+        {
+            if (DifferentOpponent(scene) || !_metOpponent && _lastAction.Status != "duel.interact" &&
+                (scene.DuelOpponentName == null || _map.TargetName == null))
+                return Wait(run, "duel.waitOpponent", "duel.map.noNpc");
+            _map.LearnName(scene.DuelOpponentName);
             _metOpponent = true;
         }
         if (scene.Lineup is { } lineup && (_map == null || _metOpponent)) return Prepare(scene, run, lineup);
+        if (scene.Page == "ap.world" && (_map == null || _map.HasTarget))
+            return await Approach(scene, frame, run, now, cancel).ConfigureAwait(false);
         return Navigate(scene, run);
     }
 
@@ -135,23 +167,54 @@ public sealed class DuelActivity(GameSession game, Job job, RunJournal journal) 
 
     private StepResult First(Scene scene, RunContext run)
     {
-        if (scene.Hits.ContainsKey("duelFirstCard")) return Click(scene, run, "duelFirstCard", "duel.pick", 350);
-        return Click(scene, run, "duelFirst", "duel.confirm", 850);
+        if (scene.Hits.TryGetValue("duelFirstCard", out var card)) return Click(scene, run, card.Center, "duel.pick", 350);
+        if (scene.Hits.TryGetValue("duelFirst", out var confirm)) return Click(scene, run, confirm.Center, "duel.confirm", 850);
+        return Wait(run, "duel.waitFirst");
     }
+
+    private static string BattleDetail(DuelBattle battle) =>
+        $"active={battle.Active} energy={battle.Energy} hand={battle.HandCount} card={battle.CardRule ?? "auto"} " +
+        $"advantage={battle.Advantage} weak={battle.WeakSlot}";
 
     private StepResult Battle(Scene scene, RunContext run, DuelBattle battle)
     {
-        if (battle.ReplaceAt is { } replacement)
+        if (battle.ReplacementOpen)
         {
-            if (!_options.Replace || !_replacing) return Wait(run, "duel.waitReplace");
-            return Click(scene, run, replacement, "duel.replace", 850);
+            if (!_options.Replace && _deployment == null) return Wait(run, "duel.waitReplace");
+            // Judge the current portrait rings again. A normal summon can also open this panel
+            // if the field count was occluded. The PC prompt uses the literal number keys.
+            bool cancel = _lastAction.Status == "duel.keepLineup" || _lastAction.Status == "duel.replace" && _attempts >= 3;
+            bool replace = !cancel && _options.Replace && !battle.Advantage && _deployment?.Advantage != true &&
+                battle is { WeakSlot: >= 1 and <= 3, ReplaceAt: not null };
+            string key = replace ? battle.WeakSlot.ToString() : game.Settings.Bindings["menu"];
+            return Act(scene, run, new(InputKind.Tap, key, 80),
+                replace ? "duel.replace" : "duel.keepLineup", 850);
         }
-        if (battle.Placing || battle.Card is not { } card || battle.Energy <= 0 ||
-            battle.Active >= 3 && !(_options.Replace && battle.ShouldReplace))
-            return Wait(run, "duel.playing");
-        _replacing = battle.ShouldReplace;
+        if (battle.Placing) return Wait(run, "duel.verifyDeploy");
+        if (run.NowMs < _retryDeployAt) return Wait(run, "duel.recheck");
+
+        // Only a fresh observation can retire a deployment. A hidden count is not zero.
+        if (_deployment is { } before)
+        {
+            bool changed = battle.HandCount > 0 && battle.HandCount < before.HandCount ||
+                battle.Energy >= 0 && battle.Energy < before.Energy || before.Active >= 0 && battle.Active > before.Active;
+            if (changed) run.Stage("duel.fieldChanged", BattleDetail(battle));
+            // A recharge or a new vacancy is another chance to play, even if the drag failed.
+            bool vacancy = battle.Active is >= 0 and < 3 && (before.Active < 0 || battle.Active < before.Active);
+            if (changed || _lastAction.Status == "duel.replace" || battle.Energy > before.Energy || vacancy)
+            {
+                _deployment = null;
+                _attempts = 0;
+            }
+        }
+        if (battle.Active >= 3 && !(_options.Replace && battle.ShouldReplace))
+            return Wait(run, battle.Advantage ? "duel.leading" : "duel.fieldFull");
+        // Six remaining cards in an eight-card lineup leave room for at least one summon.
+        if (battle.Active < 0 && battle.HandCount < 6) return Wait(run, "duel.waitField");
+        if (battle.Energy <= 0) return Wait(run, "duel.waitEnergy");
+        if (battle.Card is not { } card) return Wait(run, "duel.waitHand");
         return Act(scene, run, new(InputKind.Drag, DurationMs: 320, From: card, To: battle.Target)
-            { DragStartHoldMs = 100, DragEndHoldMs = 100 }, "duel.deploy", 1000, battle.Active * 10 + battle.Energy);
+            { DragStartHoldMs = 100, DragEndHoldMs = 100 }, "duel.deploy", 1000, battle.HandCount);
     }
 
     private StepResult Settle(Scene scene, RunContext run)
@@ -162,7 +225,9 @@ public sealed class DuelActivity(GameSession game, Job job, RunJournal journal) 
             _progress.Record(run, won);
             _map?.Record(won);
             _settled = true;
-            _playing = _replacing = false;
+            _playing = false;
+            _deployment = null;
+            _retryDeployAt = 0;
             _metOpponent = _map?.Rematch == true;
             _roundUntil = 0;
             run.Stage(run.Live with { Status = won ? "duel.won" : "duel.lost", GoalIndex = _progress.GoalIndex }, Detail);
@@ -178,36 +243,113 @@ public sealed class DuelActivity(GameSession game, Job job, RunJournal journal) 
         if (_claiming && !_receipt)
         {
             _receipt = true;
+            _map?.RewardReceived();
             _rewards++;
             run.Stage("duel.map.received", Detail);
         }
         return Click(scene, run, "duelRewardDismiss", "duel.map.dismiss");
     }
 
-    private static bool MatchesOpponent(string target, Scene scene) =>
-        scene.DuelOpponentName is { } name && ChineseText.Simplify(target) == ChineseText.Simplify(name);
+    private bool DifferentOpponent(Scene scene) => _map?.TargetName is { } target &&
+        scene.DuelOpponentName is { } name && ChineseText.Simplify(target) != ChineseText.Simplify(name);
+
+    private async ValueTask<StepResult> Approach(Scene scene, Frame frame, RunContext run, long now, CancellationToken cancel)
+    {
+        // An interaction row is actionable even in flight. Stop navigating as soon as it appears.
+        bool other = DifferentOpponent(scene);
+        if (!other && scene.Hits.ContainsKey("duelNpc"))
+        {
+            _map?.LearnName(scene.DuelOpponentName);
+            return Act(scene, run, new(InputKind.Tap, game.Settings.Bindings["interact"], 80), "duel.interact", 1300);
+        }
+        if (scene.Hits.ContainsKey("duelUnselected")) return Wait(run, "duel.chooseInteraction", "duel.map.noNpc");
+        if (_map == null || _lastAction.Status == "duel.interact" && now - _interactAt < 3500)
+            return Wait(run, "duel.waitNpc", _map == null ? "duel.needLobby" : "duel.map.noNpc");
+
+        // Give the approach its own budget starting on the first world frame, after loading.
+        if (_approachAt == 0)
+        {
+            _approachAt = now;
+            _until = now + 60000;
+            _searchTurns = _steps = 0;
+            _launched = scene.Flying;
+        }
+        _waiting = "duel.map.noNpc";
+        if (!game.Foreground) return Wait(run, "device.focus", _waiting);
+        if (other || !scene.Hits.TryGetValue("duelGuide", out var guide))
+        {
+            // Allow the NPC to render, then look around without travelling on a stale bearing.
+            if (scene.MiniMap == null || now - _approachAt < 1500 || _searchTurns >= 12)
+                return Wait(run, "duel.waitNpc", _waiting);
+            _searchTurns++;
+            game.TurnToward(run, scene, 30, 400);
+            run.Status("duel.findNpc");
+            return StepResult.Continue;
+        }
+
+        var view = frame.Content;
+        double offset = (guide.Center.X - view.Center.X) / (double)view.Width;
+        if (Math.Abs(offset) > .065)
+        {
+            game.TurnToward(run, scene, offset * 75, 300);
+            run.Status("duel.faceNpc");
+            return StepResult.Continue;
+        }
+        double height = (guide.Center.Y - view.Y) / (double)view.Height;
+        if (!_launched && scene.MiniMap != null && !scene.Mounted && (height < .34 || _steps >= 3))
+        {
+            _launched = true;
+            run.Status("duel.flyNpc");
+            await TakeoffTiming.LaunchAsync(game, frame, scene, run, cancel).ConfigureAwait(false);
+            return StepResult.Continue;
+        }
+        if (_steps >= 22) return Wait(run, "duel.waitNpc", _waiting);
+        _steps++;
+        // Short taps expire before the next observation. Read the badge again after each move.
+        bool descend = scene.Flying && height > .59;
+        string binding = descend ? "descend" : "forward";
+        int duration = scene.Flying ? 180 : 320;
+        if (_lastAction.Status == "duel.interact") _lastAction = default;
+        game.Act(run, scene, new(InputKind.Tap, game.Settings.Bindings[binding], duration, ForegroundOnly: true), duration + 160);
+        run.Status(descend ? "duel.descendNpc" : "duel.approachNpc");
+        return StepResult.Continue;
+    }
+
+    private StepResult LeaveMap(Scene scene, RunContext run)
+    {
+        if (scene.Page is "ap.world" or "ap.map" or "ap.region") return CompleteGoal(run);
+        if (scene.DuelMap?.Dismiss is { } close) return Click(scene, run, close, "duel.map.dismiss");
+        if (scene.Page is "ap.duelMap" or "ap.duelCenter" or "ap.duelLobby")
+            return Act(scene, run, new(InputKind.Tap, game.Settings.Bindings["menu"], 60), "duel.map.leave", 1100);
+        return Wait(run, "duel.map.leave");
+    }
 
     private StepResult Navigate(Scene scene, RunContext run)
     {
-        if (scene.Page == "ap.world" && (_map == null || _map.TargetName != null && !_progress.Finished))
-        {
-            if (!scene.Hits.ContainsKey("duelNpc") || _map?.TargetName is { } target && !MatchesOpponent(target, scene))
-                return Wait(run, "duel.waitNpc", "duel.map.noNpc");
-            return Act(scene, run, new(InputKind.Tap, game.Settings.Bindings["interact"], 80), "duel.interact", 1300);
-        }
         if (_map == null) return Wait(run, "duel.needLobby", "duel.needLobby");
         if (scene.DuelMap is { } region)
         {
             var (point, status) = _map.Decide(region, _progress.Finished);
-            if (_map.Exhausted) return CompleteGoal(run);
-            if (point == null) return Wait(run, status);
+            if (_map.Exhausted) return LeaveMap(scene, run);
+            if (status == "duel.map.waitSelection")
+            {
+                // The player owns the list and the area drawer. Wait up to two minutes for a choice.
+                if (_lastAction.Status != status)
+                {
+                    _lastAction = (status, 0, null);
+                    _until = run.NowMs - run.InputWaitMs + 120000;
+                }
+                return Wait(run, status, "duel.map.noTeleport");
+            }
+            if (point == null) return Wait(run, "duel.map.wait", status);
             if (status == "duel.map.claim") _claiming = true;
-            return Click(scene, run, point.Value, status, status == "duel.map.teleport" ? 2300 : 950);
+            bool traveling = status is "duel.map.teleport" or "duel.map.confirmTeleport";
+            return Click(scene, run, point.Value, status, traveling ? 2300 : 950);
         }
         if (scene.Page is "ap.map" or "ap.region")
         {
             game.Navigation.Reset();
-            if (!scene.Hits.ContainsKey("duelMapEntry")) return Wait(run, "duel.map.wait");
+            if (!scene.Hits.ContainsKey("duelMapEntry")) return Wait(run, "duel.map.wait", "duel.map.noEntry");
             return Click(scene, run, "duelMapEntry", "duel.map.open", 1300);
         }
         if (scene.Page == "ap.duelLobby" && _settled)
@@ -227,24 +369,52 @@ public sealed class DuelActivity(GameSession game, Job job, RunJournal journal) 
     private StepResult Act(Scene scene, RunContext run, InputAction action, string status, int settle, int state = 0)
     {
         // Recognition can shift by a few pixels while the same card or button is still visible.
-        var key = (status, state, scene.DuelMap?.Area, scene.DuelMap?.Tier, scene.DuelMap?.AreaPicker == true);
+        var key = (status, state, scene.DuelMap?.Area);
         if (key != _lastAction)
         {
             _lastAction = key;
             _attempts = 0;
-            _waiting = "duel.unconfirmed";
             if (!_playing) _until = run.NowMs - run.InputWaitMs + 30000;
         }
-        if (_attempts >= 3) return Wait(run, _playing ? "duel.playing" : "duel.recheck");
+        _waiting = status switch
+        {
+            "duel.map.teleport" or "duel.map.confirmTeleport" => "duel.map.teleportUnconfirmed",
+            "duel.interact" => "duel.map.noNpc",
+            _ => "duel.unconfirmed"
+        };
+        if (_attempts >= 3) return Wait(run, status == "duel.deploy" ? "duel.verifyDeploy" : "duel.recheck", _waiting);
         _attempts++;
         game.Act(run, scene, action, settle);
-        run.Stage(run.Live with { Status = status }, $"attempt={_attempts} from={action.From} to={action.To} {Detail}");
+        if (status == "duel.interact") _interactAt = run.NowMs - run.InputWaitMs;
+        if (status == "duel.deploy") _deployment = scene.Battle;
+        if (status == "duel.keepLineup")
+        {
+            // A cancelled drag cannot be a successful summon. Let the obscured field settle
+            // before reassessing it so a flickering team strip cannot cause a drag/Escape loop.
+            _deployment = null;
+            _retryDeployAt = run.NowMs + 6000;
+        }
+        if (status == "duel.map.teleport" && scene.DuelMap is { } detail)
+        {
+            _map?.BeginTeleport(detail);
+            _approachAt = 0;
+            if (_attempts == 1) _roundUntil = run.NowMs - run.InputWaitMs + 180000;
+        }
+        else if (status != "duel.map.confirmTeleport") _map?.EndTeleport();
+        string observed = scene.DuelMap switch
+        {
+            { TeleportPrompt: { } prompt } => $"destination={prompt.DestinationArea ?? "target"} ",
+            { } region => $"area={region.Area} named={region.OpponentName != null} ",
+            _ => scene.Battle is { } battle ? BattleDetail(battle) + " " : ""
+        };
+        run.Stage(run.Live with { Status = status }, $"attempt={_attempts} from={action.From} to={action.To} {observed}{Detail}");
         return StepResult.Continue;
     }
 
     private StepResult Wait(RunContext run, string status, string reason = "duel.unconfirmed")
     {
-        _waiting = reason;
+        _waiting = _map?.AwaitingTeleport == true && reason == "duel.unconfirmed"
+            ? "duel.map.teleportUnconfirmed" : reason;
         run.Status(status);
         return StepResult.Continue;
     }
@@ -254,7 +424,7 @@ public sealed class DuelActivity(GameSession game, Job job, RunJournal journal) 
         if (_progress.WonRequiredButLost) return Stop(run, "duel.noWin");
         if (DuelProgress.UsesHistory(job) && _progress.GoalIndex < Count) return Stop(run, "duel.periodChanged");
         if (_map?.SkippedOpponents > 0) return Stop(run, "duel.map.skipped");
-        return Finish(run, _progress.Finished ? "duel.done" : "duel.map.exhausted");
+        return Finish(run, "duel.done");
     }
 
     private StepResult Stop(RunContext run, string reason)

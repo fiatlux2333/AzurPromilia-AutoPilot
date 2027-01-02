@@ -234,7 +234,7 @@ export function WorkflowRows(props: Props) {
       : r.kind === 'egg' ? mapName(r.map || 'sprout-valley') + ' · ' + (r.targets ? t('egg.fixed', { n: r.targets.length }) : t('egg.auto'))
       : r.kind === 'worldLevel' ? mapName(r.map) + ' · ' + levelNames[r.quantity - 1]
       : r.kind === 'duel' ? [t('duel.mode.' + r.duelMode), t(duelQuantity(r.duelMode)) + ' ' + r.quantity,
-        r.duel?.fill && t('duel.option.fill'), r.duel?.replace && t('duel.option.replace'), r.duel?.claim && t('duel.option.claim')].filter(Boolean).join(' · ')
+        r.duel?.fill && t('duel.option.fill'), (r.duel ?? defaultDuel).replace && t('duel.option.replace'), r.duel?.claim && t('duel.option.claim')].filter(Boolean).join(' · ')
       : r.kind === 'dailyChests' ? [r.map ? mapName(chestMap) : t('wf.activeMap'),
         chests[chestMap ?? '']?.segments.find(s => s.id === r.route)?.title || r.route || t('dailyChests.all')].join(' · ')
       : r.kind === 'home' ? [r.rescan && t('hub.scan'), r.home?.harvest && t('hub.harvest'),

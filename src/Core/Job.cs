@@ -39,7 +39,7 @@ public sealed record FarmOverrides(bool? Smart = null, string[]? Axis = null, in
 
 public sealed record CommunityBinding(string Source, string Id, string Version, string Digest, string Plan, string Grant);
 
-public sealed record DuelOptions(bool Fill = false, bool Replace = false, bool Claim = false, int LossLimit = 2);
+public sealed record DuelOptions(bool Fill = false, bool Replace = true, bool Claim = false, int LossLimit = 2);
 
 public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
     int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,

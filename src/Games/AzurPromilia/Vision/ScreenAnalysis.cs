@@ -35,14 +35,24 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         IReadOnlyList<TextHit>? fullText = null;
         if (target == "ap.duel" && rules.Duel.Count > 0)
         {
-            bool battle = DuelBattle.Visible(frame);
-            if (battle && Shape("dialogClose") == null && !HasPanel(allowCard: true, centered: true))
-                return await ReadBattle(token).ConfigureAwait(false);
+            var layout = DuelBattle.Locate(frame);
+            IReadOnlyList<TextHit>? hand = null;
+            if (layout is { } battle && Shape("dialogClose") == null && !HasPanel(allowCard: true, centered: true))
+            {
+                hand = await ReadArea(frame, pixels, Area("duelHand"), false, token).ConfigureAwait(false);
+                if (!DuelProtected(hand) && DuelWord("duelForfeit", hand) == null)
+                {
+                    var state = DuelBattle.Read(frame, battle, hand, DuelMatches, model?.Invoke(), token);
+                    return Scene("ap.duelBattle") with { Battle = state };
+                }
+            }
             fullText = await ReadArea(frame, pixels, content, true, token).ConfigureAwait(false);
             if (fullText.Count == 0 && ocrEngine == "windows")
                 fullText = model?.Invoke()?.Read(pixels, content, token) ?? fullText;
-            if (await ReadDuel(fullText, battle, token).ConfigureAwait(false) is { } duel) return duel;
-            if (battle) hits["modal"] = Area("centerPanel");
+            // Full-frame OCR can miss a small warning that was legible in the hand crop.
+            if (hand != null) fullText = [.. fullText, .. hand];
+            if (await ReadDuel(fullText, layout != null, token).ConfigureAwait(false) is { } duel) return duel;
+            if (layout != null) hits["modal"] = Area("centerPanel");
             target = null;
         }
         bool worldLevel = target == "ap.worldLevel";
@@ -323,12 +333,14 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             hits.Remove("flying");
             hits["staleFlightHint"] = hint;
         }
-        if (fullText != null && overlay == null && page is "ap.world" or "ap.unknown" && !hits.ContainsKey("combat") &&
-            await DuelNpc(token).ConfigureAwait(false) is { } npc)
+        if (fullText != null && overlay == null && page is "ap.world" or "ap.unknown" && !hits.ContainsKey("combat"))
         {
-            if (page == "ap.unknown") hits.Remove("mapView");
-            hits["duelNpc"] = npc.Bounds;
-            return Scene("ap.world", layers) with { DuelOpponentName = npc.Text };
+            var name = await DuelNpc(fullText, token).ConfigureAwait(false);
+            if (hits.ContainsKey("duelNpc") || hits.ContainsKey("duelGuide"))
+            {
+                hits.Remove("mapView");
+                return Scene("ap.world", layers) with { DuelOpponentName = name };
+            }
         }
         if (fullText != null && overlay == null && page is "ap.map" or "ap.region")
         {

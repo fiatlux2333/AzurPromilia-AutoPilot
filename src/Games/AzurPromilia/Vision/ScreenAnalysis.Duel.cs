@@ -1,4 +1,5 @@
 using Apap.Core;
+using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
@@ -22,14 +23,6 @@ internal sealed partial class ScreenAnalysis
         return words.FirstOrDefault(text => area.Contains(text.Bounds.Center) && DuelMatches(key, text.Text));
     }
 
-    private async ValueTask<Scene> ReadBattle(CancellationToken token)
-    {
-        var hand = Area("duelHand");
-        var words = await ReadArea(frame, pixels, hand, false, token).ConfigureAwait(false);
-        var battle = DuelBattle.Read(frame, words, DuelMatches, model?.Invoke(), token);
-        return Scene("ap.duelBattle") with { Battle = battle };
-    }
-
     private async ValueTask<Scene?> ReadDuel(IReadOnlyList<TextHit> words, bool battleCovered, CancellationToken token)
     {
         TextHit? Find(string key) => DuelWord(key, words);
@@ -40,15 +33,38 @@ internal sealed partial class ScreenAnalysis
         }
 
         // The shared observer owns cost prompts and reconnect screens.
-        if (DuelProtected(words, "danger") || DuelProtected(words, "disconnected") || DuelProtected(words, "transportCost"))
-            return null;
+        bool dialog = Shape("dialogClose") != null;
+        bool checkTravel = !battleCovered && rules.Duel.ContainsKey("duelTravelConfirm") &&
+            (Has("duelTravelConfirm") || Has("duelTravelCancel") || dialog || HasPanel(allowCard: true, centered: true));
+        if (DuelProtected(words, checkTravel)) return null;
 
         if (Has("duelForfeit") && Find("duelCancel") is { } cancel)
         {
             Hit("duelCancel", cancel);
             return Scene("ap.duelForfeit");
         }
-        if (battleCovered || Shape("dialogClose") != null) return null;
+        if (!dialog && DuelBattle.ReadReplacement(frame, words, DuelMatches) is { } replacement)
+            return Scene("ap.duelBattle") with { Battle = replacement };
+        if (checkTravel)
+        {
+            var prompt = ReadDuelTravel(words);
+            if (prompt == null)
+            {
+                // Windows can miss a short button label even when it reads the message.
+                var crop = Area("dialog");
+                var panel = model?.Invoke()?.Read(pixels, crop, token);
+                if (panel is not { Count: > 0 })
+                    panel = await readText(frame, crop, rules.Locale, token).ConfigureAwait(false);
+                if (DuelProtected(panel, travelPrompt: true)) return null;
+                prompt = ReadDuelTravel(panel);
+            }
+            if (prompt != null)
+                return Scene("ap.duelMap") with
+                {
+                    DuelMap = new() { Area = prompt.DestinationArea ?? "", TeleportPrompt = prompt }
+                };
+        }
+        if (battleCovered || dialog) return null;
 
         var first = Find("duelFirst");
         if (first != null)
@@ -89,25 +105,150 @@ internal sealed partial class ScreenAnalysis
             return Scene("ap.duelLobby") with { Lineup = lineup, DuelOpponentName = name?.Text };
         }
         var region = await DuelRegion.ReadAsync(frame, words, DuelMatches,
-            (box, ct) => ReadArea(frame, pixels, box, true, ct), token).ConfigureAwait(false);
+            (box, ct) => ReadArea(frame, pixels, box, true, ct), token,
+            box => model?.Invoke()?.Read(pixels, box, token)).ConfigureAwait(false);
         if (region != null)
             return Scene(region.Enter != null ? "ap.duelCenter" : "ap.duelMap") with { DuelMap = region };
 
         return null;
     }
 
-    private bool DuelProtected(IReadOnlyList<TextHit> words, string key)
+    private DuelTeleportPrompt? ReadDuelTravel(IReadOnlyList<TextHit> words)
     {
-        if (!rules.Words.TryGetValue(key, out var rule)) return false;
-        var area = Area(rule.Area);
-        return words.Any(word => area.Contains(word.Bounds.Center) &&
-            TextMatch.Rank(MatchText(TextMatch.Compact(word.Text)), rule.Positive, rule.Negative, rule.Exact) > 0);
+        var cancel = DuelWord("duelTravelCancel", words);
+        var confirm = DuelWord("duelTravelConfirm", words);
+        if (cancel == null || confirm == null || cancel.Bounds.Right >= confirm.Bounds.X ||
+            cancel.Bounds.Bottom <= confirm.Bounds.Y || confirm.Bounds.Bottom <= cancel.Bounds.Y) return null;
+
+        var lines = InteractionRows.Lines(words, Area("dialog"));
+        foreach (var line in lines)
+        {
+            if (line.Bounds.Bottom >= Math.Min(cancel.Bounds.Y, confirm.Bounds.Y)) continue;
+            string prompt = new(line.Text.Where(c => !char.IsPunctuation(c)).ToArray());
+            if (DuelMatches("duelTravelTarget", prompt)) return new(confirm.Bounds.Center, null);
+            for (int index = 1; index <= 3; index++)
+                if (DuelMatches($"duelTravel{index}", prompt)) return new(confirm.Bounds.Center, index.ToString());
+        }
+        return null;
     }
 
-    private ValueTask<TextHit?> DuelNpc(CancellationToken token) => rules.Duel.TryGetValue("duelNpc", out var rule)
-        ? ReadDuelName(Area(rule.Area), token, rule) : ValueTask.FromResult<TextHit?>(null);
+    private bool DuelProtected(IReadOnlyList<TextHit> words, bool travelPrompt = false)
+    {
+        bool Has(string key)
+        {
+            if (!rules.Words.TryGetValue(key, out var rule)) return false;
+            var area = Area(rule.Area);
+            return words.Any(word => area.Contains(word.Bounds.Center) &&
+                TextMatch.Rank(MatchText(TextMatch.Compact(word.Text)), rule.Positive, rule.Negative, rule.Exact) > 0);
+        }
+        return Has("danger") || Has("disconnected") || Has("transportCost") || travelPrompt && Has("purchaseOffer");
+    }
 
-    private async ValueTask<TextHit?> ReadDuelName(PixelRect crop, CancellationToken token, TextRule? npcRule = null)
+    private async ValueTask<string?> DuelNpc(IReadOnlyList<TextHit> words, CancellationToken token)
+    {
+        if (!rules.Duel.TryGetValue("duelNpc", out var rule)) return null;
+        var crop = Area(rule.Area);
+        if (crop.Width < 2 || crop.Height < 2) return null;
+
+        // The key acts on the highlighted row, not every option in the interaction list.
+        PixelRect? seen = null;
+        TextHit? Selected(IReadOnlyList<TextHit> rows)
+        {
+            TextHit? result = null;
+            foreach (var line in InteractionRows.Lines(rows, crop))
+            {
+                string text = MatchText(line.Text);
+                if (!DuelMatches("duelNpc", text)) continue;
+                seen = line.Bounds;
+                if (line.Score < .8 || !DuelHighlighted(line.Bounds)) continue;
+                // OCR sometimes joins the card icon as a digit and drops the separator.
+                string? title = Array.Find(rule.Positive, term => text.Contains(term, StringComparison.OrdinalIgnoreCase));
+                if (string.IsNullOrEmpty(title)) continue;
+                int offset = text.IndexOf(title, StringComparison.OrdinalIgnoreCase);
+                if (offset > 1 || offset == 1 && char.IsLetter(text[0])) continue;
+                string name = text[(offset + title.Length)..].TrimStart('·', '・', '•', ':', '：', '．', '.');
+                if (name.Length == 1 || !name.All(char.IsLetter)) continue;
+                if (result != null) return null;
+                result = line with { Text = name };
+            }
+            return result;
+        }
+
+        var option = Selected(words);
+        if (option == null && model?.Invoke()?.Read(pixels, crop, token) is { } local) option = Selected(local);
+        if (option == null)
+            option = Selected(await readText(frame, crop, rules.Locale, token).ConfigureAwait(false));
+        if (option == null && seen is { } row)
+        {
+            if (hits.ContainsKey("minimap")) hits["duelUnselected"] = row;
+            return null;
+        }
+
+        TextHit? guide = null;
+        if (DuelGuideLabel() is { } label)
+        {
+            guide = await ReadDuelName(label, token, words).ConfigureAwait(false);
+            if (guide != null && (option == null || option.Text.Length == 0 || option.Text == guide.Text))
+                hits["duelGuide"] = guide.Bounds;
+            // The badge can be visible before its name is legible. It can guide movement,
+            // but only the highlighted interaction row below can authorize a key press.
+            if (guide == null && option == null && hits.ContainsKey("minimap"))
+                hits["duelGuide"] = label;
+        }
+        if (option == null) return guide?.Text;
+        hits["duelNpc"] = option.Bounds;
+        return option.Text.Length == 0 ? guide?.Text : option.Text;
+    }
+
+    private bool DuelHighlighted(PixelRect row)
+    {
+        // Selected text has dark blue strokes on the white left end of the button.
+        int paper = 0, ink = 0, width = Math.Min(row.Width, 3 * row.Height);
+        for (int y = row.Y; y < row.Bottom; y++)
+        for (int x = row.X; x < row.X + width; x++)
+        {
+            int i = y * frame.Stride + x * 4;
+            int b = frame.Pixels[i], g = frame.Pixels[i + 1], r = frame.Pixels[i + 2];
+            if (Math.Min(r, Math.Min(g, b)) > 190) paper++;
+            if (b > r + 16 && r < 145 && r < g && g < b) ink++;
+        }
+        return paper > width * row.Height * .3 && ink > width * row.Height * .1;
+    }
+
+    private PixelRect? DuelGuideLabel()
+    {
+        var area = Area("duelGuide");
+        if (area.Width < 2 || area.Height < 2) return null;
+        using var view = pixels.Crop(area);
+        using var cream = new Mat();
+        Cv2.InRange(view, new Scalar(165, 191, 201, 0), Scalar.All(255), cream);
+        Cv2.FindContours(cream, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        PixelRect? label = null;
+        foreach (var contour in contours)
+        {
+            var box = Cv2.BoundingRect(contour);
+            int w = box.Width;
+            if (w < 32 * scale || w > 135 * scale || box.Height < w * .96 || box.Height > w * 1.2 ||
+                Cv2.ContourArea(contour) < w * w * .63) continue;
+            // The circular badge encloses a brown card in front of a blue card.
+            int cx = area.X + box.X + w / 2, cy = area.Y + box.Y + w / 2;
+            int brown = 0, blue = 0;
+            for (int y = cy - w / 4; y < cy + w / 4; y++)
+            for (int x = cx - w / 4; x < cx + w / 4; x++)
+            {
+                int i = y * frame.Stride + x * 4;
+                int b = frame.Pixels[i], g = frame.Pixels[i + 1], r = frame.Pixels[i + 2];
+                if (x < cx && r - b > 22 && g < 137) brown++;
+                if (x > cx && b - r > 20 && g < 150) blue++;
+            }
+            if (brown < w * w * .03 || blue < w * w * .012) continue;
+            if (label != null) return null;
+            label = new PixelRect(cx - w, area.Y + box.Bottom, 2 * w, w / 2).Intersect(content);
+        }
+        return label;
+    }
+
+    private async ValueTask<TextHit?> ReadDuelName(PixelRect crop, CancellationToken token, IReadOnlyList<TextHit>? full = null)
     {
         if (crop.Width < 2 || crop.Height < 2) return null;
 
@@ -118,14 +259,6 @@ internal sealed partial class ScreenAnalysis
             {
                 if (line.Score < .8) continue;
                 string name = MatchText(line.Text);
-                if (npcRule != null)
-                {
-                    if (!DuelMatches("duelNpc", name)) continue;
-                    string? title = Array.Find(npcRule.Positive, term => name.StartsWith(term, StringComparison.Ordinal));
-                    if (title == null || name.Length <= title.Length || name[title.Length] is not ('·' or '・' or '•' or ':' or '：' or '．'))
-                        continue;
-                    name = name[(title.Length + 1)..];
-                }
                 if (name.Length < 2 || !name.All(char.IsLetter)) continue;
                 if (result != null) return null;
                 result = line with { Text = name };
@@ -133,8 +266,9 @@ internal sealed partial class ScreenAnalysis
             return result;
         }
 
-        var local = model?.Invoke()?.Read(pixels, crop, token, singleLine: npcRule == null);
-        if (local is { Count: > 0 }) return FindName(local);
+        if (full != null && FindName(full) is { } name) return name;
+        var local = model?.Invoke()?.Read(pixels, crop, token, singleLine: full == null);
+        if (local != null && FindName(local) is { } found) return found;
         return FindName(await readText(frame, crop, rules.Locale, token).ConfigureAwait(false));
     }
 }
