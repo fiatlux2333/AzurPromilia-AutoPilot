@@ -265,6 +265,7 @@ export type OverlayOptions = {
 export type LogLine = { time: string; key: string; detail: string; level?: 'error' | 'warning'; hint?: string }
 export type Snapshot = {
   snapshotSequence?: number
+  communityRun?: { runId?: string; digest: string; entry: string; ids: string[]; history?: import('./communityModel').ChestVisit[]; lines?: import('./communityModel').RoutePoint[] } | null
   farmRecording?: { samples: number; stations: number; flights: number; confirmed: number; relocks: number; missed: number } | null
   cloudDelay?: { networkMs?: number | null; feedbackMs?: number | null; tracking: boolean; active: boolean; confidence?: number; eligible?: number; participated?: number; checks?: number; adjustments?: number; motionPercent?: number } | null
   displaySize?: import('./gameDisplay').GameDisplaySize | null
@@ -740,7 +741,7 @@ export interface Commands {
   deleteMark: [{ id: number }, boolean]
   community: [CommunityRequest, CommunityList | CommunityPanel | Job]
   importCommunity: [void, CommunityList | null]
-  communityRun: [CommunityKey & { entry: string; args: Args }, Outcome]
+  communityRun: [CommunityKey & { entry: string; args: Args; targets?: string[] }, Outcome]
   communityCancel: [void, boolean]
   workshop: [{ refresh: boolean }, Work[]]
   playlist: [ById, Job[]]

@@ -717,6 +717,17 @@ public sealed partial class GameSession
         return true;
     }
 
+    // Restricted rotation for callers without a party or skill HUD. Use the
+    // same bindings, pulse durations and cast protection as the farm rotation.
+    public InputAction BasicCombatAction(BattleSequence sequence, string key, long now)
+    {
+        if (key is not ("R" or "E" or "attack")) throw new ArgumentOutOfRangeException(nameof(key));
+        if (sequence.Recovering(now)) key = "attack";
+        var action = OutputAction(new BattleStep(key, key == "attack" ? 45 : 55));
+        if (key != "attack") sequence.ProtectCast(null, 0, key, now);
+        return action;
+    }
+
     internal InputAction OutputAction(BattleStep step) => step.Key is "attack" or "hold"
         ? Settings.Bindings.CombatPress("attack", step.Duration)
         : new(InputKind.Tap, step.Key switch

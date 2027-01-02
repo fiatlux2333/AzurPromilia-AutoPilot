@@ -18,10 +18,17 @@ const groups = [
 export default function Plugins() {
   const { disabledPlugins, togglePlugin, start, starting, japanese, switchJapanese, settingsEdits, savingSettings, resources } = useWorkspace()
   const [confirm, setConfirm] = useState(false)
+  const [community, showCommunity] = useState(false)
   const busy = useActive() || starting || savingSettings || resources.installing
   const locked = useTaskActive() || starting
   const overlay = useSnapshot()?.overlayOptions?.enabled
   return <div className="page page-scroll plugins">
+    <div className="segments plugin-tabs">
+      <button aria-pressed={!community} onClick={() => showCommunity(false)}>{t('plugins.builtIn')}</button>
+      <button aria-pressed={community} onClick={() => showCommunity(true)}>{t('community.title')}</button>
+    </div>
+    {community ? <Community key={String(japanese)} locked={busy || locked}
+      start={start} disabled={disabledPlugins}/> : <>
     <p>{t('plugins.manage')}</p>
     {groups.map(group => <section className="plugin-section" key={group.title}>
     <h2>{t(group.title)}</h2>
@@ -44,8 +51,7 @@ export default function Plugins() {
         <p>{t(id === 'farm' ? 'plugins.legacyHint' : 'wf.hint.' + id)}</p>
       </section>
     })}</div></section>)}
-    <Community key={String(japanese)} locked={busy || locked}
-      start={start} disabled={disabledPlugins}/>
+    </>}
     {confirm && <Dialog title={t('jp.title')} close={() => setConfirm(false)} footer={<>
       <button className="button" onClick={() => setConfirm(false)}>{t('common.cancel')}</button>
       <button className="button primary" disabled={busy} onClick={() => { setConfirm(false); void switchJapanese(true).catch(report) }}>{t('jp.enable')}</button>
