@@ -30,12 +30,15 @@ public sealed record HomeOptions(string[] Modules, bool Harvest, bool Repeat,
         (module != "seed" || Seed?.Add == true);
 }
 public sealed record PartySlots(int? Pull = null, int? Entry = null, int? Main = null);
+public sealed record FarmAxis(bool Smart, string[]? Axis = null, int Delay = 140,
+    System.Text.Json.Nodes.JsonObject? Rotation = null);
 
 public sealed record FarmOverrides(bool? Smart = null, string[]? Axis = null, int Delay = 140,
     System.Text.Json.Nodes.JsonObject? Rotation = null, bool? ShinyAxis = null,
     bool? Scan = null, double RefreshSeconds = 15, int? DeathRetryCount = null,
     bool? PatrolLanding = null, bool? RequireWorld = null, bool? PauseOnFind = null, double? MinimapScore = null, string? BossVisit = null, int? StationSeconds = null,
-    string? FindAction = null, bool? FullSearch = null, bool? VerifyTeam = null, bool? IgnoreErrors = null);
+    string? FindAction = null, bool? FullSearch = null, bool? VerifyTeam = null, bool? IgnoreErrors = null,
+    FarmAxis? BossAxis = null, bool PreferRouteAxis = false);
 
 public sealed record CommunityBinding(string Source, string Id, string Version, string Digest, string Plan, string Grant);
 

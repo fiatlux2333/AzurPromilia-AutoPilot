@@ -323,7 +323,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         var cache = _calibration;
         return new
         {
-            CodexActive, TakenNests = _takenNests, ChestRevision = _chestLedger.Revision + Volatile.Read(ref _chestViewRevision),
+            CommunityRun = _communityRun, CodexActive, TakenNests = _takenNests, ChestRevision = _chestLedger.Revision + Volatile.Read(ref _chestViewRevision),
             Cleared = cleared, Screenshot = _shot, FeedbackMark = _feedbackMark, ScreenshotKeyReady = _device.ScreenshotKeyReady,
             live.ActiveLine, DiscoveryRevision,
             RetentionRevision = _journal.RetentionRevision,
@@ -337,7 +337,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus, UidOverlayFailed,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = collected.Count } : null,
             state.SnapshotSequence, state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
-            state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
+            state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? (state.Plugin == DailyChestsActivity.Spec.Id ? _communityRun?.MapId : null) ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = options, Coverage = reuse ? null : points, FarmRecording = _farmTape?.Stats,
             RouteName = chest?.Title ?? (state.Plugin is "rewards" or "home" or "daily-chests" or "explore" or "worldLevel" or "duel" or FarmRecorder.Plugin ? _text(state.RouteName) : state.RouteName),
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions, live.MillProgress,
@@ -550,7 +550,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (observing && (workflow != null || revisit || community != null ||
             jobs is not [{ Community: null, SourcePack: null }])) throw new DataError("error.job");
         bool destination = community?.Offer.Destination == true;
-        bool limited = observing || destination || community?.Job.Plugin == Rewards.Spec.Id;
+        bool limited = observing || destination || community?.Offer.Chests != null || community?.Job.Plugin == Rewards.Spec.Id;
         var settings = limited ? _settings with { SwitchParty = false, AutoRestart = false } : _settings;
         bool cloud = _cloud is not null;
         if (cloud) settings = settings with { AutoRestart = false, GameExe = "", LauncherExe = "" };
@@ -670,6 +670,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             try
             {
                 if (egg) return StartEggs(job, session, target);
+                if (dailyChests && community?.Offer.Chests != null)
+                    return StartChestBoard(community.Offer, session, target, combatBridge!);
                 if (dailyChests)
                 {
                     var now = DateTimeOffset.UtcNow;
@@ -733,6 +735,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _patrolRoutes = routes;
             if (workflow?.Shutdown > 0) _homeAlarm.Cancel();
             generation = _homeAlarm.NewRun();
+            _communityRun = community?.Board;
             var prepare = observing ? null : PrepareGame(settings, assets, revisit ? null : PrepareMainDesktop);
             if (community != null) StartCommunity(community, queue, Create, settings.GameLocale, prepare);
             else _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown, settings.GameLocale,
