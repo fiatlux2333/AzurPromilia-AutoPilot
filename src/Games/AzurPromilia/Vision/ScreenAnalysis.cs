@@ -22,6 +22,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private double? heading, camera;
     private bool enemyBarVisible;
     private readonly HashSet<string> panelLabels = [];
+    private bool readChallenges;
+    private BossChallenges? challenges;
     private bool isHomeTarget;
     private string[] screenCardLines = [];
     private string? cardReview;
@@ -36,7 +38,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         if (worldLevel) target = "ap.map";
         scanSmelt = target is "ap.smelt" or "ap.buildings";
         isHomeTarget = scanSmelt || target is "ap.home" or "ap.buildings" or "ap.mill" or "ap.hatch";
-        bool bossDetail = detail == TeleportRead.Boss;
+        readChallenges = detail == TeleportRead.Challenges;
+        bool bossDetail = readChallenges || detail == TeleportRead.Boss;
 
         var mini = DetectCompass(token);
         if (mini is { } area)
@@ -233,7 +236,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             hits.Remove("transportCost");
 
         // A node option and the actual detail header may have identical text.
-        if (mini is null && detail == TeleportRead.Options && !hits.ContainsKey("teleport") && !hits.ContainsKey("transportCost") &&
+        if (mini is null && (detail == TeleportRead.Options || readChallenges && challenges == null) &&
+            !hits.ContainsKey("teleport") && !hits.ContainsKey("transportCost") &&
             !hits.ContainsKey("teleportTitle") && !hits.ContainsKey("customMarker") && !hits.ContainsKey("danger"))
             await RecognizeText("mapOptions", token).ConfigureAwait(false);
 
@@ -333,7 +337,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
 
     private Scene Scene(string page, params string[] layers) =>
         new(frame.Sequence, page, layers.FirstOrDefault(), hits, heading, camera) {
-            Layers = layers, PanelLabels = [.. panelLabels], CardReview = cardReview,
+            Layers = layers, PanelLabels = [.. panelLabels], CardReview = cardReview, Challenges = challenges,
             EnemyBarVisible = enemyBarVisible && layers.Length == 0 && page == "ap.world",
             Interactions = layers.Length == 0 ? interactions : []
         };
@@ -414,6 +418,14 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             ? scope is "all" or "homeEntry"
             : scope is not ("rideArea" or "interactArea");
         var words = await ReadArea(frame, pixels, area, allowFallback, token, singlePass).ConfigureAwait(false);
+        if (readChallenges && scope == "details" && rules.Products.TryGetValue("bossDailyChallenges", out var daily))
+        {
+            challenges = BossChallenges.Read(words, area, daily);
+            // Windows OCR can omit the isolated fraction even with an intact title.
+            if (challenges == null && ocrEngine != "onnx" && words.Count > 0 &&
+                model?.Invoke()?.Read(pixels, area, token) is { } local)
+                challenges = BossChallenges.Read(local, area, daily);
+        }
 
         if (scope is "sproutLabel" or "felisLabel" && words.Count > 1)
             words = [.. words, .. InteractionRows.Lines(words, area)];

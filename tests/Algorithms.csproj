@@ -53,6 +53,7 @@
     <Compile Include="../src/Games/AzurPromilia/Base/Confirm.cs" Link="Base/Confirm.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/TakeoffTiming.Durations.cs" Link="Base/TakeoffTiming.Durations.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/BossOutcome.cs" Link="BossOutcome.cs" />
+    <Compile Include="../src/Games/AzurPromilia/Vision/BossChallenges.cs" Link="BossChallenges.cs" />
     <Compile Include="../src/Plugins/EggThief/EggTargets.cs" Link="Eggs/EggTargets.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/CodexCards.cs" Link="CodexCards.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/CodexHouses.cs" Link="CodexHouses.cs"/>

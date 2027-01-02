@@ -41,10 +41,11 @@ public sealed partial class GameSession
     private (Route Line, int Index)? _stationDeparture;
 
     public void WatchStation(Waypoint anchor, WorldPoint? boss, long observeAfter = 0,
-        (Route Line, int Index)? departure = null)
+        (Route Line, int Index)? departure = null, KiboSite? challenge = null)
     {
         if (anchor.Station == null) throw new DataError("farm.badZone");
         ReturningFromMob = false;
+        BindChallenges(anchor, boss, challenge);
         if (!ReferenceEquals(_station, anchor) || _watchedBoss != boss || observeAfter != _observeBossAfter)
         {
             ResetStationSweep();
@@ -129,6 +130,8 @@ public sealed partial class GameSession
             }
             else if (!_boss.Multi && previous is > .50 and < .65 && _boss.Health is > .35 and <= .50)
                 _phaseUntil = now + 8000;
+            _sawBossContact |= _boss.Fought || _boss.Locked || _battleStart != 0 && bar.Ratio > 0;
+            _lastReview = null;
             return;
         }
         if (!_boss.Watching) return;
@@ -147,7 +150,7 @@ public sealed partial class GameSession
         if (marks is { Locked: true } && !_boss.SawLock)
             run.Log.Add("farm.waitUnlock", $"hp={_boss.Health:P1} dots={_boss.Dots}");
         if (now >= _boss.Deadline && _boss.Reviewing)
-            run.Log.Add("farm.bossPending", _boss.Describe());
+            SaveBossReview(run);
         if (_boss.Missing(now, scene.InCombat, marks?.Locked == true, marks?.Combo == true, marks.HasValue))
         {
             // Leave time to turn and look for a living boss after a long review.
@@ -155,6 +158,7 @@ public sealed partial class GameSession
             _reviewUntil = 0;
             return;
         }
+        if (TryBossMapProbe(frame, scene, run, cancel)) return;
         if (!_boss.Pending)
         {
             _reviewUntil = 0;
@@ -225,6 +229,7 @@ public sealed partial class GameSession
         ResetStationSweep();
         _sequence.Restart();
         _station = null;
+        StationCheck = null;
         _stationDeparture = null;
         _watchedBoss = null;
         ClearBossEvidence();
@@ -356,9 +361,8 @@ public sealed partial class GameSession
         return pos.DistanceTo(center);
     }
 
-    private bool WatchBattle(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
+    private bool WatchFind(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
     {
-        if (_watch == null && FarmScan == null) return false;
         bool world = scene is { Page: "ap.world", Overlay: null };
         if (_watch != null && (!world || !scene.MiniMap.HasValue)) FarmView.ResetVotes();
         if (_watch != null && world && scene.MiniMap is { } mini && _lastWatch != frame.Sequence && FarmView.Prepare(frame))
@@ -374,6 +378,14 @@ public sealed partial class GameSession
                 return true;
             }
         }
+        return false;
+    }
+
+    private bool WatchBattle(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
+    {
+        if (_watch == null && FarmScan == null) return false;
+        if (WatchFind(frame, scene, run, cancel)) return true;
+        bool world = scene is { Page: "ap.world", Overlay: null };
         var hp = world && _watchedBoss.HasValue && frame.CapturedMs >= _observeBossAfter ? BossBar.Read(frame, bossSite: true) : null;
         bool visible = world && scene.MiniMap != null && !scene.Mounted && BossBar.SkillHudVisible(frame);
         SkillReadiness? observed = null;
@@ -436,9 +448,11 @@ public sealed partial class GameSession
             return false;
         }
         if (_wipeUntil == 0) ReviewBoss(hp, frame, scene, run, visible, cancel);
+        if (StationCheck is { Reviewing: true }) return true;
         BossInView = hp.HasValue && visible && !scene.Transition;
         if (_defeated.HasValue)
         {
+            CheckBattleCandidate(run);
             Defense.Report(run);
             _battleStart = 0;
             ResetApproach();
@@ -459,7 +473,7 @@ public sealed partial class GameSession
         if (!scene.InCombat && !hp.HasValue) _previousBar = null;
         // A cracked bar or a short last segment can drop the generic enemy contour mid-fight.
         bool continuing = visible && !scene.Transition && hp.HasValue &&
-            (_boss.Fought || _battleStart != 0 && _boss.Locked);
+            (_boss.Fought || _battleStart != 0 && (_boss.Locked || hp.Value.Ratio > 0));
         // The fast scene check misses short bars. Reuse S's trough/gradient test inside
         // ordinary camps only. A boss camp retains its own death and re-lock rules.
         long now = run.NowMs;
@@ -619,8 +633,7 @@ public sealed partial class GameSession
                             return true;
                     }
                     BossUnconfirmed = safe && _positionFrame == frame.Sequence && IsCurrent(frame);
-                    run.Log.Add(BossUnconfirmed ? "farm.bossUnconfirmed" : "farm.bossLost",
-                        $"gap={now - _lastTarget}ms visible={visible} {_boss.Describe()}");
+                    FinishMissingBoss(run, visible, now - _lastTarget);
                     if (!BossUnconfirmed) BattleError = timedOut ? "farm.timeout" : "farm.bossLost";
                 }
                 else run.Log.Add("farm.leave");

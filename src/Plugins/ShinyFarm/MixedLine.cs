@@ -1,6 +1,7 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia;
 using Apap.Games.AzurPromilia.Farm;
+using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Plugins.ShinyFarm;
 
@@ -31,6 +32,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
     private long? _refreshAt;
     private long? _resumeAt;
     private KiboSite? _boss;
+    private BossMapCheck? _challenges;
     private WorldPoint? BossSite => _boss == null ? null : new(_boss.X, _boss.Y);
     private long _bossDue, _probeAt;
     private readonly RespawnView _respawnView = new();
@@ -46,6 +48,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
     private bool SkipBoss(RunContext run, Waypoint point)
     {
         _boss = cooldowns.ShinyBoss(point);
+        _challenges = _boss == null ? null : new(_boss);
         if (_boss == null)
         {
             if (point.Station is { Mode: "boss", Combat: "s" }) run.Stage("farm.noBoss", $"#{Reached + 1}");
@@ -87,7 +90,8 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         int today = run.CompleteAction(run.Live.GoalIndex, subject, time);
         game.Farming.Boss(point, subject, time, "s", (long)(point.Station.BossRespawnS * 1000));
         run.Journal.NoteCleared(FarmBatch.Id, route.Id, point.Position, run.Id);
-        if (!point.Station.DailyFull(today) && run.CompletedHere(run.Live.GoalIndex, subject) < point.Station.BossCampKills)
+        if (_challenges?.Exhausted != true && !point.Station.DailyFull(today) &&
+            run.CompletedHere(run.Live.GoalIndex, subject) < point.Station.BossCampKills)
             _bossDue = run.NowMs + (long)(point.Station.BossRespawnS * 1000);
         run.Stage("farmShiny.bossKill", $"#{Reached + 1} · {_boss.Label} · {today}");
         return true;
@@ -146,6 +150,20 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             _cursor = 0;
         }
         var (action, point) = _commands[_cursor];
+        if (!_started && action.Kind == "s" && _challenges is { Pending: true, Reviewing: false } baseline)
+        {
+            int revivals = game.Revivals;
+            var check = await baseline.StepAsync(game, frame, run, cancel).ConfigureAwait(false);
+            if (Recovery(run, revivals, action.Kind) is { } recovery) return recovery;
+            if (check == ChallengeResult.Interrupted) return FarmStep.Review;
+            if (check == ChallengeResult.Exhausted)
+            {
+                _bossDue = 0;
+                run.Stage("farm.dailyFull", _boss!.Label);
+                return FinishCommand(frame, run, cancel);
+            }
+            return FarmStep.Running;
+        }
         if (!_started && action.Kind == "s" && _bossDue != 0)
         {
             if (_campLanding)
@@ -250,7 +268,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                         _stops = [.. MixedRoute.ShinyStops(route.Points[Reached])];
                         _nextStop = 0;
                     }
-                    engine.BeginStation(run, Reached, action.Kind == "s", _flight.Rotation, BossSite);
+                    engine.BeginStation(run, Reached, action.Kind == "s", _flight.Rotation, BossSite, _challenges);
                     break;
                 case "wait":
                     run.Release();
@@ -330,14 +348,14 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                 bool finished = _home == HomeLeg.Finish;
                 _home = HomeLeg.None;
                 if (finished) return FinishCommand(frame, run, cancel);
-                engine.BeginStation(run, Reached, action.Kind == "s", _flight.Rotation, BossSite);
+                engine.BeginStation(run, Reached, action.Kind == "s", _flight.Rotation, BossSite, _challenges);
                 return FarmStep.Running;
             }
             if (onRing)
             {
                 if (_stops[_nextStop++].Scan)
                 {
-                    engine.BeginStation(run, Reached, true, _flight.Rotation, BossSite);
+                    engine.BeginStation(run, Reached, true, _flight.Rotation, BossSite, _challenges);
                     return FarmStep.Running;
                 }
                 if (NextStop(run, _ground.Measured)) return FarmStep.Running;
@@ -601,6 +619,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
 
     public void Reset(long releasedAt, bool resume)
     {
+        _challenges = !_started && _boss != null ? new(_boss) : null;
         _respawnView.Interrupt();
         _refreshAt = null;
         if (_healing) game.ResumeHealing(releasedAt);

@@ -645,8 +645,13 @@ public sealed partial class FarmEngine
         }
     }
 
-    private FarmStep SpotDone(RunContext run, long now, FightExit? exit = null)
+    private FarmStep SpotDone(RunContext run, long now, FightExit? exit = null, bool reviewed = false)
     {
+        if (!reviewed && _bossPoint && _bossBar == null && _picture is { } frame &&
+            (BossFinish.HasValue || _bossEngaged && exit is not (FightExit.TimedOut or FightExit.Leashed)
+                && _game.ClearView(frame)) && StartChallenges(run)) return FarmStep.Running;
+        if (_bossPoint && _challenges is { Conflicting: true }) BossFinish = null;
+        if (_bossPoint && BossFinish.HasValue) _clearedRounds++;
         if (_bossPoint && BossFinish == null && (_bossEngaged || exit == FightExit.TimedOut))
         {
             BossUnconfirmed = exit is not (FightExit.TimedOut or FightExit.Leashed) && _bossSite.HasValue &&
