@@ -543,6 +543,22 @@ export type SessionCheck = {
 }
 
 export type GameVolume = { level: number; muted: boolean }
+export type MouseStatus = { captured: boolean; reason?: string | null; windowCursor?: boolean }
+export type SessionAction = 'take' | 'release' | 'resume' | 'launch'
+
+export function sessionControlAction(input: 'toggle' | 'release', interactive: boolean,
+  pending: SessionAction | null, starting: boolean) {
+  if (pending === 'release' || pending === 'resume') return
+  if (interactive || pending === 'take') return input === 'release' ? 'released' : 'release'
+  if (input === 'toggle' && !pending && !starting) return 'take'
+}
+
+export function sessionMouseHint(state?: MouseStatus) {
+  if (!state) return 'mouse.sync'
+  if (state.reason) return state.reason
+  if (!state.captured) return 'mouse.waitGame'
+  return state.windowCursor ? 'session.windowActive' : 'session.viewActive'
+}
 
 export interface CodexEntry {
   id: string
@@ -598,6 +614,7 @@ export interface Commands {
   codexFarmStart: [void, CodexState]
   codexFarmStop: [void, CodexState]
   sessionVolume: [GameVolume | null, GameVolume | null]
+  sessionMouse: [void, MouseStatus]
   sessionCheck: [void, SessionCheck]
   sessionPadStatus: [void, string]
   sessionPadInstall: [void, boolean]
@@ -608,7 +625,7 @@ export interface Commands {
   sessionRestore: [void, SessionCheck]
   sessionSwitch: [void, SessionCheck | true]
   sessionLaunch: [void, boolean]
-  sessionView: [{ x: number; y: number; width: number; height: number; interactive: boolean }, boolean]
+  sessionView: [{ x: number; y: number; width: number; height: number; interactive: boolean; take?: boolean }, boolean]
   cloudView: [{ x: number; y: number; width: number; height: number; interactive: boolean; muted: boolean; preview: boolean }, boolean]
   checkUpdate: [{ startup?: boolean }, UpdateStatus]
   setAutoCheck: [{ enabled: boolean }, UpdateStatus]

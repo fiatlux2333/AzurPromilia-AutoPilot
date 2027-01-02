@@ -33,6 +33,7 @@
     <Compile Include="../src/Windows/SessionStartup.cs" Link="SessionStartup.cs"/>
     <Compile Include="../src/Windows/ChildDialogRule.cs" Link="ChildDialogRule.cs"/>
     <Compile Include="../src/Windows/CaptureRecovery.cs" Link="CaptureRecovery.cs"/>
+    <Compile Include="../src/Windows/MousePolicy.cs" Link="MousePolicy.cs"/>
     <Compile Include="../src/Windows/Cloud/CloudInputBackoff.cs" Link="CloudInputBackoff.cs"/>
     <Compile Include="../src/Games/AzurPromilia/GameStartPolicy.cs" Link="GameStartPolicy.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PageRecovery.cs" Link="PageRecovery.cs"/>

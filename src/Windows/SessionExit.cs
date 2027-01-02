@@ -7,14 +7,16 @@ public static class SessionExit
     // The child slot can disappear on detach. Bind retries to this logon, not just the reusable ID.
     static ChildLogon? owned;
     static Dictionary<int, long> previous = [];
+    static HashSet<DesktopProcess> priorProcesses = [];
     internal static int[] ExistingDesktops => [.. previous.Keys];
 
     // Unknown-ID cleanup must not wait for unrelated users who were already logged in.
-    internal static bool BeforeConnect()
+    internal static bool BeforeConnect(SessionStartup startup)
     {
         owned = null;
         previous = [];
-        return ChildSlotEmpty() && Absent(null, compareDesktops: true, capture: true);
+        priorProcesses = [];
+        return ChildSlotEmpty() && Absent(null, compareDesktops: true, startup);
     }
 
     internal static bool TryChild(out uint id) => SessionEnvironment.WTSGetChildSessionId(out id) ||
@@ -124,7 +126,7 @@ public static class SessionExit
         (sessionId > 0 || compareDesktops) && (!compareDesktops || !ChildHost.HostRunning() && ChildSlotEmpty()) &&
         Absent(sessionId > 0 ? sessionId : null, compareDesktops);
 
-    static bool Absent(int? sessionId, bool compareDesktops, bool capture = false)
+    static bool Absent(int? sessionId, bool compareDesktops, SessionStartup? startup = null)
     {
         using var self = System.Diagnostics.Process.GetCurrentProcess();
         if (self.SessionId <= 0 || sessionId == self.SessionId) return false;
@@ -141,19 +143,19 @@ public static class SessionExit
                 replaced = replacement;
                 sessionId = null;
             }
-            if (!Absent<SessionInfo>(sessions, count, sessionId, self.SessionId, unchanged, capture)) return false;
+            if (!Absent<SessionInfo>(sessions, count, sessionId, self.SessionId, unchanged, startup)) return false;
         }
         finally { WTSFreeMemory(sessions); }
         if (!WTSEnumerateProcessesW(0, 0, 1, out var processes, out count)) return false;
         try
         {
-            return Absent<ProcessInfo>(processes, count, sessionId, self.SessionId, unchanged) &&
+            return Absent<ProcessInfo>(processes, count, sessionId, self.SessionId, unchanged, startup) &&
                 (replaced is not { } newer || ChildSlotEmpty() && Info(newer.Id)?.Logon == newer.Logon);
         }
         finally { WTSFreeMemory(processes); }
     }
 
-    private static bool Absent<T>(nint rows, int count, int? target, int parent, HashSet<int>? unchanged, bool capture = false) where T : struct
+    private static bool Absent<T>(nint rows, int count, int? target, int parent, HashSet<int>? unchanged, SessionStartup? startup) where T : struct
     {
         bool sawParent = false;
         int size = Marshal.SizeOf<T>();
@@ -167,10 +169,19 @@ public static class SessionExit
                 {
                     if (Marshal.PtrToStructure<SessionInfo>(rows + i * size).State == 6) continue;
                     if (Info(id) is not { Logon: > 0 } current) return false;
-                    if (capture) previous[id] = current.Logon;
+                    if (startup != null) previous[id] = current.Logon;
                     if (previous.TryGetValue(id, out long logon) && current.Logon == logon) unchanged.Add(id);
+                    else return false;
                 }
-                if (!unchanged.Contains(id)) return false;
+                else if (!unchanged.Contains(id))
+                {
+                    // WTS may list processes without a desktop. They predate our connect request.
+                    int pid = Marshal.PtrToStructure<ProcessInfo>(rows + i * size).Pid;
+                    using var handle = GameDevice.OpenProcess(0x1000, false, (uint)pid); // QUERY_LIMITED_INFORMATION
+                    long created = !handle.IsInvalid && GameDevice.GetProcessTimes(handle, out long time, out _, out _, out _) ? time : 0;
+                    startup?.RecordSlot("priorProcess", $"SID:{id},PID:{pid},identified:{created > 0}");
+                    if (!new DesktopProcess(id, pid, created).Check(priorProcesses, startup != null)) return false;
+                }
             }
             sawParent |= id == parent;
         }

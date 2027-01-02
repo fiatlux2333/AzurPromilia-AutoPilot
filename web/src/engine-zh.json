@@ -78,7 +78,7 @@
   "nav.pinError": "临时旗测高异常",
   "nav.pinMeasured": "已确认有效测高结果",
   "nav.flightTarget": "飞行目标高度",
-  "session.guard.busy": "请先停止正在执行的任务，并等待当前操作完成。需要操作子桌面时，请点击「暂停接管」。",
+  "session.guard.busy": "请先停止正在执行的任务，并等待当前操作完成。需要操作子桌面时，请点击「手动接管」。",
   "session.guard.install": "请切回本机会话安装组件或更新应用。",
   "session.guard.shutdown": "子会话不能关闭整台电脑，请取消工作流的关机选项。",
   "session.guard.overlay": "子会话不支持地图悬浮窗。",

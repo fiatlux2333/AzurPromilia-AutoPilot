@@ -23,6 +23,9 @@ internal sealed class InputLoop : IDisposable
     private readonly Lock _gate = new();
     private readonly AutoResetEvent _signal = new(false);
     private readonly Queue<InputAction> _queue = new();
+    private sealed record ManualMove(long Window, uint Pid, int X, int Y, long Sampled,
+        Func<bool> Allowed, TaskCompletionSource<bool> Reply);
+    private ManualMove? _manual;
     private readonly Thread _thread;
     private readonly Action _emergency;
     private readonly bool _globalHotkeys;
@@ -171,8 +174,24 @@ internal sealed class InputLoop : IDisposable
         }
     }
 
+    // A manual movement never joins the engine queue or takes an input lease.
+    public Task<bool> ManualTurn(long window, uint pid, int dx, int dy, long sampled, Func<bool> allowed)
+    {
+        lock (_gate)
+        {
+            if (_closing || _owner != 0 || _manual != null || _heldCount != 0 ||
+                !MousePolicy.ValidTurn(dx, dy, sampled, Environment.TickCount64)) return Task.FromResult(false);
+            var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _manual = new(window, pid, dx, dy, sampled, allowed, reply);
+            _signal.Set();
+            return reply.Task;
+        }
+    }
+
     private void Invalidate()
     {
+        _manual?.Reply.TrySetResult(false);
+        _manual = null;
         _queue.Clear();
         Interlocked.Increment(ref _revision);
         _signal.Set();
@@ -188,6 +207,8 @@ internal sealed class InputLoop : IDisposable
             while (true)
             {
                 InputAction? next;
+                ManualMove? manual;
+                bool moved = false;
                 long revision;
                 Client target;
                 InputSettings channels;
@@ -206,6 +227,8 @@ internal sealed class InputLoop : IDisposable
                     shortcuts = _shortcuts;
                     shortcutPressed = _shortcutPressed;
                     next = _queue.TryDequeue(out var action) ? action : null;
+                    manual = _manual;
+                    _manual = null;
                 }
 
                 try
@@ -230,6 +253,14 @@ internal sealed class InputLoop : IDisposable
                     }
 
                     if (_globalHotkeys) PollShortcuts(shortcuts, shortcutPressed, target, capture);
+                    if (manual != null)
+                    {
+                        moved = !next.HasValue && _heldCount == 0 &&
+                            ChildGameWindow.TryManualTarget(manual.Window, manual.Pid, out var game) &&
+                            manual.Allowed() && activeRevision == Interlocked.Read(ref _revision) &&
+                            MousePolicy.ValidTurn(manual.X, manual.Y, manual.Sampled, Environment.TickCount64) &&
+                            _native.Relative(game, manual.X, manual.Y);
+                    }
                     if (_client.Handle != 0 && (_heldCount != 0 || next.HasValue))
                     {
                         if (!CheckTarget(next.HasValue || _mouse is not null))
@@ -254,6 +285,7 @@ internal sealed class InputLoop : IDisposable
                     _native.Fault();
                     ReleaseAll();
                 }
+                finally { manual?.Reply.TrySetResult(moved); }
 
                 if (next.HasValue) continue;
                 // Poll stop & F11 quick-capture keys periodically even when RegisterHotKey succeeded, because
