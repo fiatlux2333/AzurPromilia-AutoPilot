@@ -122,13 +122,20 @@ internal sealed partial class MiniSearch : IDisposable
         return patch;
     }
 
-    public MiniFix? Match(Frame frame, PixelRect region, WorldPoint? nearby, bool wide, CancellationToken token)
+    public MiniFix? Match(Frame frame, PixelRect region, WorldPoint? nearby, bool wide, CancellationToken token, bool refine = false)
     {
         if (region.Width <= 0 || region.Height <= 0) return null;
         using var patch = TerrainPatch(frame, region, ignore, nearby.HasValue, out bool obscured);
         if (patch == null) return null;
         token.ThrowIfCancellationRequested();
 
+        var fix = MatchPatch(patch, nearby, wide, obscured, token);
+        if (!refine) return fix;
+        return fix is { Position: { } seed } ? fix with { Position = Refine(patch, seed, token) } : null;
+    }
+
+    private MiniFix? MatchPatch(Mat patch, WorldPoint? nearby, bool wide, bool obscured, CancellationToken token)
+    {
         if (obscured) return MatchVisible(patch, nearby!.Value, wide);
         // Repetitive terrain favours the small masked window. A miss can still use the wider search.
         bool weak = nearby is { } last && TerrainScore(last) < 50;

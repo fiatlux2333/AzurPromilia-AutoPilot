@@ -3,7 +3,6 @@ using Apap.Core;
 using Apap.Games.AzurPromilia;
 using Apap.Games.AzurPromilia.Vision;
 using System.Text.Json;
-
 namespace Apap.Algorithms;
 
 internal static partial class Program
@@ -21,12 +20,16 @@ internal static partial class Program
     {
         RoundFaultChecks();
         CommunityChecks();
+        CommunityApprovalChecks();
+        LayerUpdateChecks.Run();
+        CommunityObservationChecks();
         ExplorationArchiveChecks();
         ExternalRunChecks();
         NotificationChecks();
         FarmRecordingChecks();
         PadChecks();
         CheckGameStartPolicy();
+        DuelChecks();
         CheckPageRecovery();
         CheckCloudDelay();
         CheckCloudMotion();

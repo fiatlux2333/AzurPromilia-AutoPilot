@@ -308,7 +308,7 @@ internal sealed partial class SessionRpc : IAsyncDisposable
     }
 
     private async Task<Result> Call(string op, object? value, int seconds, int? originalEpoch = null,
-        bool optionalReply = false)
+        bool optionalReply = false, long? sampled = null)
     {
         int epoch = originalEpoch ?? Epoch;
         if (op != "exit" && Volatile.Read(ref _closing) != 0) throw new ObjectDisposedException(nameof(SessionRpc));
@@ -321,9 +321,19 @@ internal sealed partial class SessionRpc : IAsyncDisposable
         _pending[id] = waiter;
         try
         {
-            await _send.WaitAsync(timeout.Token).ConfigureAwait(false);
+            if (sampled is long start)
+            {
+                // Do not cancel a partially written frame. Only the wait to
+                // start a manual move shares its short input deadline.
+                int remaining = (int)Math.Clamp(start + MousePolicy.TurnLimitMs - Environment.TickCount64,
+                    0, MousePolicy.TurnLimitMs);
+                if (!await _send.WaitAsync(remaining, timeout.Token).ConfigureAwait(false)) return new([0]);
+            }
+            else await _send.WaitAsync(timeout.Token).ConfigureAwait(false);
             try
             {
+                if (sampled is long sample && (epoch != Epoch ||
+                    Environment.TickCount64 - sample > MousePolicy.TurnLimitMs)) return new([0]);
                 var request = new Request(id, epoch, until, op, JsonSerializer.SerializeToElement(value));
                 // A timeout must never leave half a frame on a reusable stream.
                 await Write(_pipe, request, timeout.Token).ConfigureAwait(false);
@@ -331,6 +341,9 @@ internal sealed partial class SessionRpc : IAsyncDisposable
             catch (Exception ex) { Break(ex); throw; }
             finally { _send.Release(); }
             sent = true;
+            if (sampled.HasValue)
+                return await waiter.Task.WaitAsync(TimeSpan.FromMilliseconds(MousePolicy.TurnLimitMs), timeout.Token)
+                    .ConfigureAwait(false);
             return await waiter.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!_end.IsCancellationRequested)

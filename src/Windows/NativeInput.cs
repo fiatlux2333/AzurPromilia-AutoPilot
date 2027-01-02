@@ -5,8 +5,8 @@ namespace Apap.Windows;
 
 internal enum PointerButton : uint { Left = 1, Right = 2, Middle = 16 }
 
-// Only InputLoop invokes this on its own high-priority thread. Delivery counts feed
-// diagnostics; callers never receive a "success" which could stand in for a visible result.
+// Only InputLoop invokes this on its own high-priority thread. A delivery
+// acknowledgement says nothing about the resulting game state.
 internal sealed class NativeInput
 {
     private long _errors;
@@ -138,7 +138,7 @@ internal sealed class NativeInput
     {
         if (channel == InputChannel.SendInput)
         {
-            Mouse(target, dx, 0, 0, 0x2000 | 1); // relative, NOCOALESCE
+            Relative(target, dx, 0);
             return;
         }
         // Window messages have no raw relative mode. Keep a window-local cursor.
@@ -152,15 +152,20 @@ internal sealed class NativeInput
         Move(target, channel, target.Clamp(new(start.X + dx, start.Y)));
     }
 
-    private void Mouse(Client target, int dx, int dy, uint data, uint flags, bool releasing = false) =>
+    public bool Relative(Client target, int dx, int dy) =>
+        Mouse(target, dx, dy, 0, 0x2000 | 1); // relative, NOCOALESCE
+
+    private bool Mouse(Client target, int dx, int dy, uint data, uint flags, bool releasing = false) =>
         Submit(target, new Packet { Mouse = new MousePacket { X = dx, Y = dy, Data = data, Flags = flags } }, releasing);
 
-    private unsafe void Submit(Client target, Packet packet, bool releasing = false)
+    private unsafe bool Submit(Client target, Packet packet, bool releasing = false)
     {
         // Focus may have changed between cursor placement and button-down.
         // A key-up or button-up must still go through its original channel.
-        if (!releasing && !target.Foreground) return;
-        if (SendInput(1, ref packet, sizeof(Packet)) != 1) Fault();
+        if (!releasing && !target.Foreground) return false;
+        if (SendInput(1, ref packet, sizeof(Packet)) == 1) return true;
+        Fault();
+        return false;
     }
 
     private void Message(Client target, uint code, uint wParam, uint lParam)

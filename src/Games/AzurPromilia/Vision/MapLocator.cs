@@ -46,8 +46,8 @@ public sealed class MapLocator : IDisposable
     public MiniFix? LocatePrecise(Frame frame, Scene scene, WorldPoint nearby, CancellationToken token)
     {
         if (scene.Page != "ap.world" || scene.Overlay != null || scene.MiniMap is not { } region ||
-            LocateMini(frame, scene, nearby, false, token) is not { Position: { } seed } fix) return null;
-        return fix with { Position = mini.Refine(frame, region, seed, token) };
+            scene.FrameId != frame.Sequence) return null;
+        return MatchMini(frame, region, nearby, false, token, refine: true);
     }
 
     public MiniFix? LocateMini(Frame frame, Scene scene, WorldPoint? nearby,
@@ -58,11 +58,15 @@ public sealed class MapLocator : IDisposable
     }
 
     public MiniFix? LocateMini(Frame frame, PixelRect region, WorldPoint? nearby,
-        bool wide = false, CancellationToken token = default)
+        bool wide = false, CancellationToken token = default) =>
+        MatchMini(frame, region, nearby, wide, token, refine: false);
+
+    private MiniFix? MatchMini(Frame frame, PixelRect region, WorldPoint? nearby, bool wide,
+        CancellationToken token, bool refine)
     {
         token.ThrowIfCancellationRequested();
         if (region.Intersect(frame.Content) != region) return null;
-        return mini.Match(frame, region, nearby, wide, token);
+        return mini.Match(frame, region, nearby, wide, token, refine);
     }
 
     public MapFix? LocateMap(Frame frame, Scene scene, CancellationToken token = default)

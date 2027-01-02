@@ -385,8 +385,7 @@ function General({ settings, update }: SectionProps) {
   const { run, busy } = useAction()
   return <>
     <UpdatePanel />
-    <SessionRestore clean={settings.sessionClean !== false} change={sessionClean => update({ sessionClean })}
-      pads={!!settings.sessionPads} changePads={sessionPads => update({ sessionPads })} />
+    <SessionRestore settings={settings} update={update} />
     <section className="panel panel-section stack">
       <Caption><span className="h-stack"><Languages size={17} />{t('settings.language')}</span></Caption>
       <div className="two">

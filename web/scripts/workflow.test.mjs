@@ -1,7 +1,7 @@
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { appendJobs, attendedIssue, compile, copy, dismissMigration, findPlan, flatten, fromJob, homeMigration, insert, migrateHome, parseLibrary, playlistForExport, readWorkflow, row, seedAction, serializeLibrary, switchWorldMap, valid, workflowFile, worldLevels, worldMaps } from '../src/workflowPlan.ts'
+import { appendJobs, attendedIssue, compile, copy, dismissMigration, findPlan, flatten, fromJob, homeMigration, insert, migrateHome, parseLibrary, restoreLibrary, playlistForExport, readWorkflow, row, seedAction, serializeLibrary, switchWorldMap, valid, workflowFile, worldLevels, worldMaps } from '../src/workflowPlan.ts'
 import { parseQueue } from '../src/queueMemory.ts'
 import { listedRoutes, sortedRoutes, transferRoute } from '../src/map/routeOrder.ts'
 
@@ -101,6 +101,51 @@ test('farm rotation preserves long attacks, slot changes and bounded waits', () 
   assert.ok(check({ ...task, axis: Array(48).fill('Q') }))
   for (const axis of [[], Array(49).fill('E'), ['wait:0.04'], ['wait:10.1'], ['wait:NaN'], ['wait:1e0'], ['Ctrl'], [null]])
     assert.equal(check({ ...task, axis }), false)
+})
+
+test('duel modes and explicit roster permissions survive queues, workflows and route-free playlists', () => {
+  const start = row('duel')
+  const duel = { fill: false, replace: true, claim: false, lossLimit: 2 }
+  const one = { plugin: 'duel', category: 'matches', quantity: 1, routeId: '', rounds: 1, resume: false, duel }
+  assert.deepEqual(compile(plan(start), [], '').jobs, [one])
+  const jobs = [one, { ...one, category: 'win', quantity: 4, duel: { ...duel, replace: false } },
+    { ...one, category: 'map', quantity: 99, duel: { ...duel, fill: true, claim: true, lossLimit: 9 } },
+    { ...one, category: 'daily' }, { ...one, category: 'weekly', quantity: 7 }]
+  assert.deepEqual(parseQueue(JSON.stringify(jobs)), { jobs, issue: '' })
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(...jobs.map(fromJob)), '')), []).plan
+  assert.deepEqual(playlistForExport(saved, [], [], [], {}), { jobs, routes: [] })
+  assert.notEqual(copy(start).duel, start.duel)
+})
+
+test('duel import rejects invalid targets, conflicting options and non-map claims', () => {
+  const item = row('duel')
+  const [one] = compile(plan(item), [], '').jobs
+  assert.deepEqual(parseQueue(JSON.stringify([{ ...one, loop: false, intervalSec: 0 }])), { jobs: [one], issue: '' })
+  for (const change of [{ category: 'other' }, { category: 'observe' }, { rounds: 2 }, { resume: true }, { routeId: 'path' }, { intervalSec: 60 },
+    { quantity: 0 }, { quantity: 100 }, { quantity: 2.5 }, { duel: { ...item.duel, claim: true } },
+    { duel: { ...item.duel, fill: 'false' } }, { category: 'map', duel: { ...item.duel, lossLimit: 10 } }]) {
+    const job = { ...one, ...change }
+    assert.equal(parseQueue(JSON.stringify([job])).issue, 'queue.damaged')
+    assert.equal(check(fromJob(job)), false)
+  }
+  for (const change of [{ loop: true }, { loop: 0 }, { intervalSec: '0' }, { intervalSec: null }])
+    assert.equal(parseQueue(JSON.stringify([{ ...one, ...change }])).issue, 'queue.damaged')
+  assert.equal(check({ ...item, kind: 'daily' }), false)
+})
+
+test('duel workflow rounds and quantity stay fixed while outputs can feed later steps', () => {
+  const first = row('daily')
+  const match = row('duel')
+  const binding = { source: first.id, field: 'count', op: 'bind', value: '' }
+  for (const change of [{ binding, target: 'rounds' }, { bindings: { rounds: binding } }, { bindings: { quantity: binding } },
+    { rounds: 0 }, { intervalSec: 60 }]) {
+    const edited = { ...match, ...change }
+    assert.equal(check(first, edited), false)
+    assert.throws(() => compile(plan(first, edited), [], ''), /error.job/)
+  }
+  const next = { ...row('daily'), bindings: { rounds: { ...binding, source: match.id, field: 'actions' } } }
+  assert.equal(check(match, next), true)
+  assert.deepEqual(compile(plan(match, next), [], '').workflow.groups[1].steps[0].bindings, next.bindings)
 })
 
 test('world level tool restores the target for each map after switching and reloading', () => {
@@ -591,4 +636,81 @@ test('external commands refuse plans that need somebody at the screen, ignoring 
   assert.equal(attendedIssue(plan({ ...row('loop'), body: [confirm] })), 'cli.confirm')
   assert.equal(attendedIssue(plan({ ...confirm, enabled: false }, row('mail'), row('shutdown'))), '')
   assert.equal(attendedIssue(plan(row('mail'), { ...row('shutdown'), enabled: true })), 'cli.shutdown')
+})
+
+const community = { source: 'hub', id: 'demo', version: '1.0', plan: 'daily', digest: 'a'.repeat(64), grant: 'b'.repeat(32) }
+const authorized = { plugin: 'rewards', category: 'daily', routeId: '', rounds: 1, resume: false, community }
+
+test('one-way storage migration preserves legacy flags and isolates nested grants on downgrade', () => {
+  const plain = JSON.stringify({ plans: [plan(row('daily'))], selected: 'plan' })
+  const old = restoreLibrary(null, plain)
+  assert.equal(old.migrate, undefined)
+  assert.equal(old.data.importedQueue, undefined)
+  const branch = { ...row('condition'), enabled: false, alternate: [fromJob(authorized)] }
+  const preview = serializeLibrary({ plans: [plan(branch)], selected: 'plan' })
+  const migration = restoreLibrary(null, preview)
+  assert.equal(migration.migrate, preview)
+  const current = restoreLibrary(migration.migrate, plain)
+  assert.equal(current.migrate, undefined)
+  assert.equal(current.data.importedQueue, true)
+  assert.deepEqual(current.data.plans[0].rows[0].alternate[0].community, community)
+  assert.throws(() => restoreLibrary('{}', plain), /queue.damaged/)
+  assert.throws(() => restoreLibrary('', plain))
+  assert.throws(() => restoreLibrary(null, '{}'), /queue.damaged/)
+  assert.equal(restoreLibrary(null, null).data, undefined)
+})
+
+test('authorized rows survive local storage and retain conditional execution inside a group', () => {
+  const source = row('mail')
+  const rule = { source: source.id, field: 'status', op: 'exists', value: '' }
+  const task = { ...fromJob(authorized), skip: true, rules: [rule] }
+  const branch = { ...row('condition'), rules: [rule], alternate: [task] }
+  const group = { ...row('loop'), body: [branch], repeats: 3 }
+  const raw = serializeLibrary({ plans: [plan(source, group)], selected: 'plan' })
+  const saved = parseLibrary(raw).plans[0]
+  const { jobs, workflow } = compile(saved, [], '')
+  assert.deepEqual(jobs[1], authorized)
+  const { rounds, steps: [step] } = workflow.groups[1]
+  assert.equal(rounds, 3)
+  assert.equal(step.path[0].else, true)
+  assert.equal(step.skip, true)
+  assert.deepEqual(step.rules, [rule])
+  group.enabled = false
+  const p = plan(source, group)
+  assert.throws(() => copy(group), /community.flowLocked/)
+  assert.throws(() => workflowFile(p, ''), /community.flowLocked/)
+  assert.throws(() => playlistForExport(p, [], [], [], {}), /community.flowLocked/)
+  const file = { format: 'apap-next.workflow', version: 3, clock: '', plan: p }
+  assert.throws(() => readWorkflow(JSON.stringify(file), []), /wf.badFile/)
+  const ordinary = row('home')
+  ordinary.home.community = community
+  assert.throws(() => readWorkflow(JSON.stringify({ ...file, version: 1, plan: plan(ordinary) }), []), /wf.badFile/)
+  assert.equal(parseQueue(JSON.stringify([authorized])).jobs.length, 0)
+})
+
+test('authorized tasks reject parameter bindings and direct repeats', () => {
+  const src = row('daily')
+  const binding = { source: src.id, field: 'goal', op: 'bind', value: '' }
+  for (const edit of [{ binding, target: 'rounds' }, { bindings: { rounds: binding } }, { rounds: 2 }, { repeats: 2 }]) {
+    const task = { ...fromJob(authorized), ...edit }
+    assert.equal(check(src, task), false)
+    assert.throws(() => compile(plan(src, task), [], ''), /community.flowLocked/)
+  }
+})
+
+test('authorized patrol and home jobs keep fixed inputs after enqueue and restore', () => {
+  const home = { ...row('home').home, modules: ['mill'], repeatModules: ['mill'], seed: null }
+  for (const job of [
+    { ...authorized, plugin: 'patrol', routeId: 'builtin-23c77363242e', category: '' },
+    { ...authorized, plugin: 'home', home, recipes: [4], quantity: 6, category: '' },
+    { ...authorized, category: 'mail' }
+  ]) {
+    const library = appendJobs({ plans: [plan()], selected: 'plan' }, [job])
+    const p = parseLibrary(serializeLibrary(library)).plans[0]
+    const { jobs } = compile(p, [], '')
+    assert.equal(jobs.length, 1)
+    for (const key of ['plugin', 'category', 'routeId', 'community', 'recipes', 'quantity', 'rounds'])
+      assert.deepEqual(jobs[0][key], job[key])
+    assert.deepEqual(jobs[0].home?.repeatModules, job.home?.repeatModules)
+  }
 })

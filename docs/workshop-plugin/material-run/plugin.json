@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 2,
+  "capabilities": ["workflow.add", "task.patrol", "task.daily", "task.mail"],
+  "actions": {
+    "estimate": {
+      "label": "估算还需巡航几轮",
+      "sources": ["manual"],
+      "parameters": {
+        "goal": {"type": "integer", "label": "目标数量", "min": 1, "max": 100000, "default": 120},
+        "owned": {"type": "integer", "label": "已有数量", "min": 0, "max": 100000, "default": 27},
+        "rate": {"type": "integer", "label": "预计每轮获得", "min": 1, "max": 1000, "default": 8}
+      },
+      "outputs": {"runs": "integer"},
+      "outputLabels": {"runs": "预计还需轮数"},
+      "entry": "calculate",
+      "nodes": {
+        "calculate": {
+          "op": "finish", "status": "success",
+          "values": {
+            "runs": {
+              "fn": "ceilDiv",
+              "left": {"fn": "max", "left": 0, "right": {"fn": "sub", "left": {"param": "goal"}, "right": {"param": "owned"}}},
+              "right": {"param": "rate"}
+            }
+          }
+        }
+      }
+    }
+  },
+  "plans": [
+    {"id": "patrol", "label": "迹影崖谷巡航一轮", "op": "task.patrol", "mapId": "sprout-valley", "routeId": "builtin-23c77363242e"},
+    {"id": "daily", "label": "领取日常奖励", "op": "task.daily"},
+    {"id": "mail", "label": "领取邮件附件", "op": "task.mail"}
+  ]
+}

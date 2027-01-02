@@ -23,6 +23,9 @@ internal sealed class InputLoop : IDisposable
     private readonly Lock _gate = new();
     private readonly AutoResetEvent _signal = new(false);
     private readonly Queue<InputAction> _queue = new();
+    private sealed record ManualMove(long Window, uint Pid, int X, int Y, long Sampled,
+        Func<bool> Allowed, TaskCompletionSource<bool> Reply);
+    private ManualMove? _manual;
     private readonly Thread _thread;
     private readonly Action _emergency;
     private readonly bool _globalHotkeys;
@@ -171,8 +174,24 @@ internal sealed class InputLoop : IDisposable
         }
     }
 
+    // A manual movement never joins the engine queue or takes an input lease.
+    public Task<bool> ManualTurn(long window, uint pid, int dx, int dy, long sampled, Func<bool> allowed)
+    {
+        lock (_gate)
+        {
+            if (_closing || _owner != 0 || _manual != null || _heldCount != 0 ||
+                !MousePolicy.ValidTurn(dx, dy, sampled, Environment.TickCount64)) return Task.FromResult(false);
+            var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _manual = new(window, pid, dx, dy, sampled, allowed, reply);
+            _signal.Set();
+            return reply.Task;
+        }
+    }
+
     private void Invalidate()
     {
+        _manual?.Reply.TrySetResult(false);
+        _manual = null;
         _queue.Clear();
         Interlocked.Increment(ref _revision);
         _signal.Set();
@@ -188,6 +207,8 @@ internal sealed class InputLoop : IDisposable
             while (true)
             {
                 InputAction? next;
+                ManualMove? manual;
+                bool moved = false;
                 long revision;
                 Client target;
                 InputSettings channels;
@@ -206,6 +227,8 @@ internal sealed class InputLoop : IDisposable
                     shortcuts = _shortcuts;
                     shortcutPressed = _shortcutPressed;
                     next = _queue.TryDequeue(out var action) ? action : null;
+                    manual = _manual;
+                    _manual = null;
                 }
 
                 try
@@ -230,6 +253,14 @@ internal sealed class InputLoop : IDisposable
                     }
 
                     if (_globalHotkeys) PollShortcuts(shortcuts, shortcutPressed, target, capture);
+                    if (manual != null)
+                    {
+                        moved = !next.HasValue && _heldCount == 0 &&
+                            ChildGameWindow.TryManualTarget(manual.Window, manual.Pid, out var game) &&
+                            manual.Allowed() && activeRevision == Interlocked.Read(ref _revision) &&
+                            MousePolicy.ValidTurn(manual.X, manual.Y, manual.Sampled, Environment.TickCount64) &&
+                            _native.Relative(game, manual.X, manual.Y);
+                    }
                     if (_client.Handle != 0 && (_heldCount != 0 || next.HasValue))
                     {
                         if (!CheckTarget(next.HasValue || _mouse is not null))
@@ -254,6 +285,7 @@ internal sealed class InputLoop : IDisposable
                     _native.Fault();
                     ReleaseAll();
                 }
+                finally { manual?.Reply.TrySetResult(moved); }
 
                 if (next.HasValue) continue;
                 // Poll stop & F11 quick-capture keys periodically even when RegisterHotKey succeeded, because
@@ -440,7 +472,7 @@ internal sealed class InputLoop : IDisposable
                 if (button == PointerButton.Middle || press) hoverMs = 0;
                 else _native.Move(_client, channel, start);
                 _mouse = new MouseHold(channel, button, press, start, end, Now + hoverMs, ms,
-                    drag ? Math.Clamp(action.DragEndHoldMs, 0, MaxHoldMs - ms) : 0);
+                    action.DragHolds(MaxHoldMs - ms), action.Kind == InputKind.Click ? action.MoveAfterClick : null);
                 break;
             case InputKind.Scroll:
                 _native.Scroll(_client, channel, start, action.Value);
@@ -461,15 +493,24 @@ internal sealed class InputLoop : IDisposable
             if (now >= expires.Until) ReleaseKey(key); // Dictionary supports removal during enumeration.
 
         if (_mouse is not { } button) return;
-        if (!button.Pressed)
+        if (button.MoveAt is long moveAt)
+        {
+            if (now < moveAt) return;
+            _mouse = null;
+            if (button.MoveAfterClick is { } point && (_foreground || button.Channel == InputChannel.PostMessage))
+                _native.Move(_client, button.Channel, _client.Clamp(point));
+            return;
+        }
+        if (button.PressedAt is not long pressedAt)
         {
             if (now < button.PressAt) return;
-            button.Pressed = true;
+            // Keep existing gestures on their scheduled timeline. Long presses start at button down.
+            button.PressedAt = button.Holds.Start > 0 ? now : button.PressAt;
             if (button.Button != PointerButton.Middle && !button.Still) _native.Move(_client, button.Channel, button.Start);
             _native.Button(_client, button.Channel, button.Start, button.Button, false);
             return;
         }
-        double t = Math.Clamp((double)(now - button.PressAt) / button.Duration, 0, 1);
+        double t = Math.Clamp((double)(now - pressedAt - button.Holds.Start) / button.Duration, 0, 1);
         var position = new Pixel(
             button.Start.X + (int)Math.Round((button.End.X - button.Start.X) * t),
             button.Start.Y + (int)Math.Round((button.End.Y - button.Start.Y) * t));
@@ -479,8 +520,17 @@ internal sealed class InputLoop : IDisposable
             button.Position = position;
         }
         if (t < 1) return;
-        button.ReleaseAt ??= now + button.EndHoldMs;
-        if (now >= button.ReleaseAt) ReleasePointer();
+        button.ReleaseAt ??= Math.Min(now + button.Holds.End, pressedAt + MaxHoldMs);
+        if (now < button.ReleaseAt) return;
+        ReleasePointer();
+        // Let the game process mouse-up at the button before moving away. A new
+        // gesture, focus loss or cancellation discards the pending move.
+        if (button.MoveAfterClick != null)
+        {
+            button.PressedAt = null;
+            button.MoveAt = Now + InputAction.AfterClickDelayMs;
+            _mouse = button;
+        }
     }
 
     private void ReleaseKey(int key)
@@ -494,7 +544,7 @@ internal sealed class InputLoop : IDisposable
     {
         if (_mouse is not { } button) return;
         _mouse = null;
-        if (!button.Pressed) return;
+        if (button.PressedAt == null) return;
         try { _native.Button(_client, button.Channel, button.Position, button.Button, true); }
         catch (Exception) { _native.Fault(); }
     }
@@ -525,7 +575,8 @@ internal sealed class InputLoop : IDisposable
     }
 
     // Still marks a press: the cursor is neither placed nor dragged, only the button changes.
-    private sealed class MouseHold(InputChannel channel, PointerButton button, bool still, Pixel start, Pixel end, long pressAt, int duration, int endHoldMs)
+    private sealed class MouseHold(InputChannel channel, PointerButton button, bool still, Pixel start, Pixel end,
+        long pressAt, int duration, (int Start, int End) holds, Pixel? moveAfterClick)
     {
         public readonly InputChannel Channel = channel;
         public readonly PointerButton Button = button;
@@ -534,9 +585,11 @@ internal sealed class InputLoop : IDisposable
         public readonly Pixel End = end;
         public readonly long PressAt = pressAt;
         public readonly int Duration = duration;
-        public readonly int EndHoldMs = endHoldMs;
+        public readonly (int Start, int End) Holds = holds;
+        public readonly Pixel? MoveAfterClick = moveAfterClick;
+        public long? PressedAt;
         public long? ReleaseAt;
-        public bool Pressed;
+        public long? MoveAt;
         public Pixel Position = start;
     }
 

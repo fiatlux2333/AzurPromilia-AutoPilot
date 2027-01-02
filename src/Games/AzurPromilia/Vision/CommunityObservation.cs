@@ -96,6 +96,7 @@ public sealed class CommunityObservation : IDisposable
         public bool Read(string name) => name switch
         {
             "combat" => scene.InCombat || boss,
+            "enemyBar" => scene.EnemyBarVisible,
             "bossBar" => boss,
             // Mount keys share the bottom-right strip with the on-foot skill labels.
             "skillHud" => !scene.Mounted && BossBar.SkillHudVisible(frame),
@@ -136,6 +137,12 @@ public sealed class CommunityObservation : IDisposable
         bool? matched = null;
         if (request.Where is { } where)
         {
+            // A missing enemy bar is inconclusive even when the author requests onMismatch.
+            if (where.ContainsKey("enemyBar") && !scene.EnemyBarVisible)
+            {
+                Reset();
+                return null;
+            }
             bool checkBoss = where.ContainsKey("combat") || where.ContainsKey("bossBar");
             var signals = new Signals(scene, frame, checkBoss && BossBar.Read(frame).HasValue, _pickup);
             matched = where.All(pair => signals.Read(pair.Key) == pair.Value);

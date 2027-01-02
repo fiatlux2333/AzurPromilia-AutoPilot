@@ -57,6 +57,7 @@ export default function Workflow() {
   const [past, showHistory] = useState(false)
   const [info, showInfo] = useState(false)
   const all = flatten(plan.rows)
+  const bound = all.some(r => r.community)
   const target = picker && all.some(r => r.id === picker || picker === 'else:'+r.id) ? picker : ''
   const showing = picker !== undefined && !locked
   const selectable = all.filter(r => r.kind !== 'shutdown')
@@ -207,7 +208,8 @@ export default function Workflow() {
   const state = flow && data ? data.state === 'done' ? data.status : 'task.' + data.state : 'wf.pending'
   function entry(e: ModuleLog) {
     const name = e.plugin === 'rewards' ? 'task.' + e.category : home?.plugins.find(p => p.id === e.plugin)?.nameKey ?? 'task.' + e.plugin
-    return [time(e.startedAt, true), t(name), e.plugin === 'worldLevel' ? mapName(e.category) : e.routeId,
+    const detail = e.plugin === 'worldLevel' ? mapName(e.category) : e.plugin === 'duel' ? t('duel.mode.' + e.category) : e.routeId
+    return [time(e.startedAt, true), t(name), detail,
       e.attemptId && t('history.attemptId', { id: e.attemptId }), packLabel(e.sourcePack),
       e.completedActions && e.outputs.actions == null && t('history.confirmedActions', { n: e.completedActions }),
       t('wf.iteration', { round: e.round, repeat: e.repeat, job: e.jobRound, retry: e.retry }), t(e.status), e.summary !== e.status && t(e.summary), ...e.warnings.map(w => t(w)), e.durationMs + ' ms',
@@ -229,16 +231,16 @@ export default function Workflow() {
       <button disabled={locked} title={t('wf.new')} onClick={() => { rename(t('wf.mine') + (plans.length + 1)); setEdit('new') }}><Plus /></button>
       <span className="fill" />
       <button className="wf-info" aria-pressed={info} title={t('wf.info')} onClick={() => showInfo(!info)}><PanelRight /></button>
-      <button disabled={locked || !enabled.length} title={t('queue.exportTitle')} onClick={exportJobs}><FileArchive /></button>
+      <button disabled={locked || bound || !enabled.length} title={t(bound ? 'community.flowLocked' : 'queue.exportTitle')} onClick={exportJobs}><FileArchive /></button>
       <input hidden type="file" ref={input} accept=".json,application/json" onChange={e => {
         const file = e.target.files?.[0]
         e.target.value = ''
         if (file && !locked) void run(() => importPlan(file))
       }} />
       <button disabled={locked} title={t('wf.import')} onClick={() => input.current?.click()}><FileUp /></button>
-      <button disabled={locked} title={t('wf.export')} onClick={() => run(exportPlan)}><FileDown /></button>
+      <button disabled={locked || bound} title={t(bound ? 'community.flowLocked' : 'wf.export')} onClick={() => run(exportPlan)}><FileDown /></button>
       <button disabled={locked} title={t('wf.rename')} onClick={() => { rename(plan.name); setEdit('rename') }}><Pencil /></button>
-      <button disabled={locked} title={t('wf.copy')} onClick={() => addPlan({ id: crypto.randomUUID(), name: plan.name + t('wf.suffix'), rows: copyRows(plan.rows) })}><Copy /></button>
+      <button disabled={locked || bound} title={t(bound ? 'community.flowLocked' : 'wf.copy')} onClick={() => addPlan({ id: crypto.randomUUID(), name: plan.name + t('wf.suffix'), rows: copyRows(plan.rows) })}><Copy /></button>
       <button disabled={locked} title={t('wf.remove')} onClick={() => setEdit('remove')}><Trash2 /></button>
     </header>
     {(issue || historyError) && <p role="alert">{t(issue === 'queue.readError' ? 'wf.readError' : issue || 'queue.writeError')}</p>}
@@ -288,8 +290,17 @@ export default function Workflow() {
           <dl>
             <dt>{t('wf.current')}</dt><dd>{current && flow ? t('task.' + current.kind) + ' · ' + t('wf.stepInfo', { round: flow.round, repeat: flow.repeat }) : '—'}</dd>
             <dt>{t('wf.engine')}</dt><dd>{data ? t(flow && active ? flow.phase || data.status : data.device.state) : t('shell.preview')}</dd>
-            <dt>{t('wf.map')}</dt><dd>{flow && active && data?.mapId ? mapName(data.mapId) : maps}</dd>
-            <dt>{t('wf.lines')}</dt><dd>{(flow && active && data?.plugin === 'patrol' && data.routeName) || idleRoutes.map(r => r.name).join('、') || t('wf.none')}</dd>
+            {current?.kind === 'duel' ? <>
+              <dt>{t('duel.option.mode')}</dt><dd>{t('duel.mode.' + current.duelMode)}</dd>
+              {data?.plugin === 'duel' && data.goalCount > 0 && <>
+                <dt>{t('var.count')}</dt><dd>{t('duel.progress', { n: data.goalIndex, total: data.goalCount })}</dd>
+                {(current.duelMode === 'daily' || current.duelMode === 'weekly') &&
+                  <><dt>{t('duel.thisRun')}</dt><dd>{t('duel.option.games', { n: data.completedActions ?? 0 })}</dd></>}
+              </>}
+            </> : <>
+              <dt>{t('wf.map')}</dt><dd>{flow && active && data?.mapId ? mapName(data.mapId) : maps}</dd>
+              <dt>{t('wf.lines')}</dt><dd>{(flow && active && data?.plugin === 'patrol' && data.routeName) || idleRoutes.map(r => r.name).join('、') || t('wf.none')}</dd>
+            </>}
           </dl>
           {active && flow && data && <HeightReadout data={data}/>}
         </div>

@@ -7,9 +7,12 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const { item, program } = JSON.parse(readFileSync(0, 'utf8'))
 const data = { row: { item, source: 'local' }, panel: { program: {
+  schemaVersion: program.schemaVersion, plans: program.plans,
   view: program.view, presets: program.presets, actions: program.actions ?? (program.entry ? { main: program } : {}),
 } } }
-if (program.view?.source === 'codex') {
+const view = program.view
+if (view?.source === 'codex' || (view?.source === 'dashboard' &&
+    view.tabs.some(tab => tab.blocks.some(block => block.kind === 'codex')))) {
   const dir = resolve(root, '../content/games/azur-promilia/codex')
   data.panel.entries = JSON.parse(readFileSync(resolve(dir, 'kibo_codex.json'), 'utf8'))
     .map(({ id, name, image, element, is_variant }) => ({
@@ -27,7 +30,7 @@ const js = buildSync({
     "createRoot(document.getElementById('root')).render(<Panel {...props} calculate={calculate} close={() => location.reload()} preview/>)",
   ].join('\n') },
 }).outputFiles[0].text
-const css = ['theme','shell','finish','skins','plugins'].map(name => readFileSync(resolve(root, 'src', name + '.css'), 'utf8'))
+const css = ['theme','shell','finish','skins','plugins','pluginScreen'].map(name => readFileSync(resolve(root, 'src', name + '.css'), 'utf8'))
   .join('\n').replace(/url\('\.\/\w+\.svg'\)/g, 'none')
 writeFileSync(process.argv[2], [
   '<!doctype html><html lang="zh-CN" data-palette="star"><meta charset="utf-8"><title>APAP NEXT</title>',

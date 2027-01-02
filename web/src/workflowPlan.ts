@@ -1,8 +1,8 @@
-import type { FarmOverrides, HomeOptions, Job, PartySlots, Snapshot, Summary } from './model'
+import type { FarmAxis, FarmOverrides, HomeOptions, Job, PartySlots, Snapshot, Summary } from './model'
 import { routesFor } from './routes.ts'
 import catalog from '../../src/Games/AzurPromilia/mapCatalog.json' with { type: 'json' }
 
-export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'home', 'harvest', 'smelt', 'mill', 'hatch', 'dailyChests', 'egg', 'worldLevel', 'shutdown'] as const
+export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'home', 'harvest', 'smelt', 'mill', 'hatch', 'dailyChests', 'egg', 'worldLevel', 'duel', 'shutdown'] as const
 export type Kind = typeof kinds[number]
 export type Rule = { source: string; field: string; op: string; value: string; otherwise?: boolean; or?: boolean }
 export type ModuleLog = { summary: string; warnings: string[]; plugin: string; category: string; stepId: string; status: string; durationMs: number
@@ -12,7 +12,9 @@ export type ModuleLog = { summary: string; warnings: string[]; plugin: string; c
   routeId: string; round: number; repeat: number; jobRound: number; retry: number; startedAt: string; outputs: Record<string, unknown> }
 export type Report = { succeeded: number; failed: number; retries: number; excluded: number; cancelled: number
   recent?: ModuleLog[] }
-export const utilityKinds = ['egg', 'dailyChests', 'home', 'daily', 'mail', 'worldLevel'] as const satisfies readonly Kind[]
+export const utilityKinds = ['egg', 'dailyChests', 'home', 'daily', 'mail', 'worldLevel', 'duel'] as const satisfies readonly Kind[]
+export const duelModes = ['matches', 'win', 'map', 'daily', 'weekly'] as const
+export const defaultDuel = { fill: false, replace: true, claim: false, lossLimit: 2 }
 const regions: { id: string; levelShape?: string; maxLevel?: number }[] = catalog.maps
 export const worldMaps = regions.filter(m => m.levelShape).map(m => m.id)
 export const levelNames = catalog.levels
@@ -21,6 +23,9 @@ export function worldLevels(id?: string) {
   return region ? levelNames.slice(0, region.maxLevel).map((_, i) => i + 1) : []
 }
 export type Row = {
+  community?: Job['community']
+  duelMode?: string
+  duel?: Job['duel']
   sourcePack?: Job['sourcePack']
   targets?: string[]
   home?: Job['home']
@@ -73,12 +78,8 @@ export function skillRecovery(raw?: unknown) {
     e: seconds(rows?.[slot]?.e, 2), r: seconds(rows?.[slot]?.r, 5),
   }]))
 }
-export function farmPreferences(loop: FarmLoop, reset?: 'axis' | 'general'): FarmLoop {
-  // Retired walking switches may still be present in saved queues.
-  const { smart, delay, axis, rotation, shinyAxis, pauseOnFind: oldPause,
-    scan: _scan, refreshSeconds: _refresh, ...general } = loop.settings ?? {}
-  const party = reset === 'axis' ? undefined : loop.party
-  const saved = smart != null && reset !== 'axis'
+export function farmAxis({ smart, delay, axis, rotation }: Partial<FarmAxis> = {}, party?: PartySlots): FarmAxis {
+  const saved = smart != null
   const { dodge_ring: legacyDodge, skill_cooldowns: recovery, ...skills } = rotation ?? {}
   const main = saved ? Number(rotation?.smart_mash_main_char ?? 1) : party?.main ?? 1
   const defaults = { smart_mash_main_s: 18, smart_mash_sub_s: 5, smart_mash_main_char: main, smart_mash_chars: [main],
@@ -86,12 +87,20 @@ export function farmPreferences(loop: FarmLoop, reset?: 'axis' | 'general'): Far
     low_hp_switch: false, auto_f_break: true, auto_ult_switch: false,
     skill_cooldowns: skillRecovery(saved ? recovery : undefined),
     ring_action: !saved ? 'guard' : legacyDodge === true ? 'dodge' : 'off' }
-  const output = saved ? { smart, delay, axis, rotation: { ...defaults, ...skills } }
+  return saved ? { smart, delay: delay ?? 140, ...(axis && { axis }), rotation: { ...defaults, ...skills } }
     : { smart: true, delay: 140, rotation: defaults }
+}
+export function farmPreferences(loop: FarmLoop, reset?: 'axis' | 'general'): FarmLoop {
+  // Retired walking switches may still be present in saved queues.
+  const { smart, delay, axis, rotation, shinyAxis, bossAxis, preferRouteAxis, pauseOnFind: oldPause,
+    scan: _scan, refreshSeconds: _refresh, ...general } = loop.settings ?? {}
+  const output = reset === 'axis' ? farmAxis() : farmAxis({ smart, delay, axis, rotation }, loop.party)
   return { ...(reset === 'general' ? defaultFarmLoop : loop), party: undefined,
     settings: { deathRetryCount: 0, patrolLanding: true, bossVisit: 'dailyVisit', fullSearch: true, verifyTeam: false, ignoreErrors: false,
       findAction: reset !== 'general' && oldPause === true ? 'pause' : 'skip', requireWorld: true, minimapScore: 0,
-      ...(reset === 'general' ? {} : general), ...output, shinyAxis: reset !== 'axis' && !!shinyAxis } }
+      ...(reset === 'general' ? {} : general), ...output, shinyAxis: reset !== 'axis' && !!shinyAxis,
+      ...(reset !== 'axis' && bossAxis && { bossAxis: farmAxis(bossAxis) }),
+      ...(reset !== 'axis' && preferRouteAxis && { preferRouteAxis }) } }
 }
 
 export const farmLoopLimits = {
@@ -111,6 +120,14 @@ export function groundDraft(defaults: Row & { overrideRounds?: boolean }, preset
     rounds: defaults.overrideRounds ? defaults.rounds : preset.rounds, deathRetryCount: preset.deathRetryCount } : defaults
 }
 
+export function readFarmAxis(raw: unknown): FarmAxis | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+  const { smart, delay, axis, rotation } = raw as FarmAxis
+  if (typeof smart !== 'boolean' || !range(delay, 40, 5000) || axis !== undefined && !validAxis(axis)) return
+  return { smart, delay, ...(axis && { axis }),
+    ...(rotation && typeof rotation === 'object' && !Array.isArray(rotation) && { rotation }) }
+}
+
 export function readFarmSettings(raw: unknown): FarmOverrides | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
   const source = raw as FarmOverrides
@@ -119,18 +136,16 @@ export function readFarmSettings(raw: unknown): FarmOverrides | undefined {
   if (typeof source.stationSeconds === 'number' && Number.isInteger(source.stationSeconds) &&
     source.stationSeconds >= 30 && source.stationSeconds <= 86400) out.stationSeconds = source.stationSeconds
   const range = (n: unknown, max: number): n is number => typeof n === 'number' && n >= 0 && n <= max
-  if (typeof source.smart === 'boolean' && range(source.delay, 5000) && Number.isInteger(source.delay) &&
-      source.delay >= 40 && (source.axis === undefined || validAxis(source.axis))) {
-    out.smart = source.smart
-    out.delay = source.delay
-    if (source.axis) out.axis = source.axis
-    if (source.rotation && typeof source.rotation === 'object' && !Array.isArray(source.rotation))
-      out.rotation = source.rotation
+  const normal = readFarmAxis(source)
+  if (normal) {
+    Object.assign(out, normal)
+    const boss = readFarmAxis(source.bossAxis)
+    if (boss) out.bossAxis = boss
   }
   if (source.findAction === 'off' || source.findAction === 'skip' || source.findAction === 'pause')
     out.findAction = source.findAction
   else if (typeof source.pauseOnFind === 'boolean') out.pauseOnFind = source.pauseOnFind
-  for (const key of ['shinyAxis', 'scan', 'patrolLanding', 'requireWorld', 'fullSearch', 'verifyTeam', 'ignoreErrors'] as const)
+  for (const key of ['shinyAxis', 'preferRouteAxis', 'scan', 'patrolLanding', 'requireWorld', 'fullSearch', 'verifyTeam', 'ignoreErrors'] as const)
     if (typeof source[key] === 'boolean') out[key] = source[key]
   if (range(source.minimapScore, 1)) out.minimapScore = source.minimapScore
   if (range(source.refreshSeconds, 180)) out.refreshSeconds = source.refreshSeconds
@@ -261,6 +276,18 @@ export function parseLibrary(raw: string) {
   }
   return { plans, selected, importedQueue }
 }
+export function needsGrantStorage(data: Library) {
+  return data.plans.some(p => flatten(p.rows).some(r => r.community))
+}
+// A damaged current library must never fall back to an older executable plan.
+export function restoreLibrary(current: string | null, legacy: string | null) {
+  if (current !== null) return { data: parseLibrary(current) }
+  if (legacy === null) return {}
+  const data = parseLibrary(legacy)
+  // Preserve the original queue migration flag and pending home notices verbatim.
+  return { data, migrate: needsGrantStorage(data) ? legacy : undefined }
+}
+
 export function dismissMigration({ plans, selected }: Library): Library {
   return { selected, plans: plans.map(p => {
     if (p.id !== selected) return p
@@ -275,7 +302,8 @@ export function row(kind: Kind): Row {
     ...(kind === 'home' && { home: { modules: [], harvest: false, repeat: false, repeatModules: [], seed: { ...defaultSeed }, craft: slots(), cook: slots(), smelt: slots(), textile: slots() } }),
     ...(kind === 'smelt' && { orders: Array.from({length: 12}, () => ({ recipe: -1, quantity: 0 })) }),
     ...(kind === 'worldLevel' && { map: worldMaps[0] }),
-    resume: kind === 'dailyChests', body: [], recipes: [1, 2, 3, 4, 5, 6], high: false, quantity: kind === 'worldLevel' ? 1 : 0, rescan: false }
+    ...(kind === 'duel' && { duelMode: 'matches', duel: { ...defaultDuel } }),
+    resume: kind === 'dailyChests', body: [], recipes: [1, 2, 3, 4, 5, 6], high: false, quantity: kind === 'worldLevel' || kind === 'duel' ? 1 : 0, rescan: false }
 }
 // The tool remembers previous targets, but only the selected map belongs to a workflow row.
 export function switchWorldMap(draft: Row, map: string, levels: Record<string, number> = {}) {
@@ -310,11 +338,14 @@ export function attendedIssue(plan: Plan) {
     rows.some(r => r.kind === 'patrol' && r.confirm) ? 'cli.confirm' : ''
 }
 export function copyRows(rows: Row[]) {
-  const ids = new Map(flatten(rows).map(r => [r.id, crypto.randomUUID()]))
+  const all = flatten(rows)
+  if (all.some(r => r.community)) throw new Error('community.flowLocked')
+  const ids = new Map(all.map(r => [r.id, crypto.randomUUID()]))
   const remap = (rule: Rule) => ({ ...rule, source: ids.get(rule.source) ?? rule.source })
   function clone(r: Row): Row {
     return { ...r, id: ids.get(r.id)!, body: r.body.map(clone), enabled: r.enabled && r.kind !== 'shutdown',
       ...(r.lines && { lines: [...r.lines] }),
+      ...(r.duel && { duel: { ...r.duel } }),
       ...(r.routeIds && { routeIds: [...r.routeIds] }),
       ...(r.farmRoutes && { farmRoutes: [...r.farmRoutes] }),
       ...(r.home && { home: structuredClone(r.home), recipes: [...r.recipes] }),
@@ -350,11 +381,37 @@ function range(n: number, min: number, max: number) {
   return Number.isInteger(n) && n >= min && n <= max
 }
 
+export function validDuel(mode: string | undefined, quantity: number | undefined, options: Job['duel']) {
+  if (!duelModes.some(m => m === mode) || !range(quantity ?? 0, 1, 99)) return false
+  if (options === undefined) return true
+  return !!options && Object.keys(options).every(key => Object.hasOwn(defaultDuel, key)) &&
+    [options.fill, options.replace, options.claim].every(flag => typeof flag === 'boolean') &&
+    range(options.lossLimit, 1, 9) && (mode === 'map' || !options.claim && options.lossLimit === defaultDuel.lossLimit)
+}
+
+function validDuelRow(r: Row) {
+  return r.rounds === 1 && !r.route && !r.resume && r.intervalSec === undefined && !r.binding &&
+    !Object.keys(r.bindings ?? {}).length && validDuel(r.duelMode, r.quantity, r.duel)
+}
+
 export function validFarmOptions(r: Pick<Job, 'smart' | 'collect' | 'soft' | 'deathRetryCount' | 'axis' | 'delay' | 'cooldown' | 'dwell'>) {
   return (r.smart === undefined || typeof r.smart === 'boolean') && (r.collect === undefined || typeof r.collect === 'boolean') &&
     range(r.soft ?? 0, 0, 500) && range(r.deathRetryCount ?? 0, 0, 2) &&
     (r.axis === undefined || validAxis(r.axis)) && range(r.delay ?? 300, 180, 5000) &&
     range(r.cooldown ?? 5, 0, 180) && range(r.dwell ?? 0, 0, 600)
+}
+
+function validCommunity(r: Row) {
+  const c = r.community
+  if (c === undefined) return true
+  return !!c && (c.source === 'local' || c.source === 'hub') &&
+    [c.id, c.version, c.plan, c.digest, c.grant].every(v => typeof v === 'string' && v.length > 0) &&
+    /^[a-f0-9]{32}$/.test(c.grant) && /^[a-f0-9]{64}$/.test(c.digest) &&
+    !r.sourcePack && !r.routeIds && !r.lines && !r.map && !r.resume &&
+    r.rounds === 1 && r.repeats === 1 && !r.gap && !r.binding && !r.bindings && !r.target &&
+    (r.kind === 'patrol' ? /^builtin-[a-f0-9]{12}$/.test(r.route) :
+      !r.route && (r.kind === 'daily' || r.kind === 'mail' || r.kind === 'home' &&
+        r.home?.modules?.length === 1 && ['mill', 'hatch'].includes(r.home.modules[0])))
 }
 
 export function valid(data: Library): boolean {
@@ -367,7 +424,7 @@ export function valid(data: Library): boolean {
     return true
   }
   function rows(list: Row[], depth: number, root = false): boolean {
-    return Array.isArray(list) && list.every((r, i) => r && unique(r.id) && ruleShape(r) && kinds.includes(r.kind) &&
+    return Array.isArray(list) && list.every((r, i) => r && unique(r.id) && validCommunity(r) && ruleShape(r) && kinds.includes(r.kind) &&
       (r.kind === 'home' ? validHome(r.home) && r.rounds > 0 : r.home === undefined) &&
       (r.kind === 'smelt' ? Array.isArray(r.orders) && r.orders.length === 12 && r.orders.every((o, index) =>
         o && range(o.recipe, -1, index < 8 ? 3 : 6) && range(o.quantity, 0, 500)) : r.orders === undefined) &&
@@ -386,6 +443,7 @@ export function valid(data: Library): boolean {
       (r.kind !== 'egg' || r.rounds === 1 && !r.route && (!r.map || ['sprout-valley', 'felis'].includes(r.map))) &&
       (r.kind !== 'worldLevel' || r.rounds === 1 && !r.route && !r.resume &&
         worldLevels(r.map).includes(r.quantity) && !r.binding && !Object.keys(r.bindings ?? {}).length) &&
+      (r.kind === 'duel' ? validDuelRow(r) : r.duelMode === undefined && r.duel === undefined) &&
       (r.targets === undefined || r.kind === 'egg' && Array.isArray(r.targets) && r.targets.length > 0 &&
         r.targets.length <= 128 && new Set(r.targets).size === r.targets.length && r.targets.every(v => typeof v === 'string' && v.length > 0 && v.length <= 100)) &&
       (r.map === undefined || typeof r.map === 'string') && typeof r.route === 'string' && range(r.repeats, 1, r.kind === 'loop' ? 999 : 99) &&
@@ -451,6 +509,7 @@ export function invalidInfiniteFarm(rows: Row[], page: FarmLoop) {
 }
 export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summary[] = [],
   farmShiny?: { lines: Summary[]; loop: FarmLoop }) {
+  if (!flatten(plan.rows).every(validCommunity)) throw new Error('community.flowLocked')
   const page = farmShiny?.loop ?? defaultFarmLoop
   if (invalidInfiniteFarm(plan.rows, page)) throw new Error('wf.farmShinyUnbounded')
   const byId = new Map(routes.map(s => [s.id, s]))
@@ -461,7 +520,8 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
     if ([r.binding,r.when,...r.rules ?? [],...Object.values(r.bindings ?? {})].some(rule => rule && !available.has(rule.source))) throw new Error('wf.invalidVariable')
     if (r.kind !== 'wait') available.add(r.id)
     const first = jobs.length
-    const base: Job = { plugin: 'rewards', routeId: '', category: 'daily', rounds: r.rounds || 1, resume: false }
+    const base: Job = { plugin: 'rewards', routeId: '', category: r.community ? '' : 'daily',
+      ...(r.community && { community: r.community }), rounds: r.rounds || 1, resume: false }
     switch (r.kind) {
       case 'farm': {
         const compatible = (id: string) => {
@@ -513,6 +573,10 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
       }
       case 'mail': case 'daily': jobs.push({ ...base, category: r.kind }); break
       case 'worldLevel': jobs.push({ ...base, plugin: r.kind, category: r.map!, quantity: r.quantity }); break
+      case 'duel':
+        if (!validDuelRow(r)) throw new Error('error.job')
+        jobs.push({ ...base, plugin: r.kind, category: r.duelMode!, quantity: r.quantity, ...(r.duel && { duel: { ...r.duel } }) })
+        break
       case 'home':
         if (!r.home || !r.home.modules.length && !r.rescan && !r.home.harvest) throw new Error('hub.selectModule')
           if (r.home.modules.includes('seed') && r.home.seed && !r.home.seed.add && !r.home.seed.buy) throw new Error('hub.seed.select')
@@ -562,7 +626,9 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
 // Compile once for both the confirmation and the ZIP. Keep only the shared loop parameters.
 export function playlistForExport(plan: Plan, patrol: Job[], routes: Summary[], lines: Summary[],
   { rounds, multi, cooldownMin }: FarmLoop) {
+  if (flatten(plan.rows).some(r => r.community)) throw new Error('community.flowLocked')
   const { jobs } = compile(plan, patrol, '', routes, { lines, loop: { rounds, multi, cooldownMin } })
+  if (jobs.some(j => j.community)) throw new Error('community.flowLocked')
   if (jobs.some(j => j.rounds === 0)) throw new Error('wf.infiniteExport')
   const byId = new Map(routes.map(route => [route.id, route]))
   // Match RoutePurpose.Named and the order in which the pack assigns filenames.
@@ -583,11 +649,14 @@ export function fromJob(job: Job): Row {
   return { ...item, enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
     ...(kind === 'farm_shiny' && (job.sourcePack ? { lines: job.lines?.slice(), intervalSec: job.intervalSec }
       : { ...(job.lines?.length ? { routeIds: [...job.lines] } : { map: job.farmMap }), loopSource: 'task' as const })),
+    ...(job.community && { community: { ...job.community } }),
     ...(job.sourcePack && { sourcePack: job.sourcePack }),
     ...(kind === 'farm' && job.farmSettings && { sharedFarm: true }),
     ...(kind === 'egg' && { map: job.category, targets: job.targets }),
+    ...(kind === 'duel' && { duelMode: job.category, duel: job.duel ? { ...job.duel } : undefined,
+      ...(job.intervalSec && { intervalSec: job.intervalSec }) }),
     ...((kind === 'worldLevel' || kind === 'dailyChests' && job.category) && { map: job.category }),
-    ...(job.home && { home: structuredClone(job.home) }),
+    ...(job.home && { home: structuredClone({ ...job.home, seed: job.home.seed ?? undefined }) }),
     ...(job.orders && { orders: job.orders }),
     deathRetryCount:job.deathRetryCount,
     smart:job.smart, soft:job.soft, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: kind === 'farm_shiny' ? '' : job.routeId || '', rounds: job.rounds, resume: job.resume,
@@ -625,6 +694,7 @@ export function workflowFile(plan: Plan, clock: string): WorkflowFile {
     return { ...r, body: r.body.map(shared), ...(r.alternate && { alternate: r.alternate.map(shared) }) }
   }
   const rows = flatten(plan.rows)
+  if (rows.some(r => r.community)) throw new Error('community.flowLocked')
   const version = rows.some(r => r.kind === 'condition' || r.rules || r.bindings) ? 3 : rows.some(r => r.binding || r.when) ? 2 : 1
   if (rows.some(r => r.sourcePack || "hard" in r)) plan = { ...plan, rows: plan.rows.map(shared) }
   if (plan[homeMigration]) plan = { id: plan.id, name: plan.name, rows: plan.rows }
@@ -633,13 +703,19 @@ export function workflowFile(plan: Plan, clock: string): WorkflowFile {
 
 export function readWorkflow(text: string, plans: Plan[]) {
   let file: WorkflowFile
-  try { file = JSON.parse(text) }
+  // Exchange files must not carry grants, even in nested options or rule metadata.
+  try {
+    file = JSON.parse(text, (key, value) => {
+      if (key === 'community') throw new Error('wf.badFile')
+      return value
+    })
+  }
   catch { throw new Error('wf.badFile') }
   if (file?.format !== 'apap-next.workflow' || ![1,2,3].includes(file.version) ||
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'home', 'routeIds', 'lines', 'intervalSec', 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'targets', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'home', 'duelMode', 'duel', 'routeIds', 'lines', 'intervalSec', 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'targets', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   for (const r of all) Reflect.deleteProperty(r, 'hard')

@@ -7,6 +7,7 @@ using Apap.Plugins.JapaneseClient;
 using Apap.Plugins.Farm;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.WorldLevel;
+using Apap.Plugins.KiboDuel;
 using Apap.Plugins.Home;
 using Apap.Plugins.DailyChests;
 using Apap.Plugins.EggThief;
@@ -186,6 +187,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _local = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child, onAnomalyMark: MarkAnomaly);
         _local.CaptureLog += (key, detail) => _log.Add(key, detail);
         _processTuning = new(_log);
+        if (child && _settings.NormalizeSessionPriority) _processTuning.NormalizeWorkerPriority();
         _engine = new(_journal, _log, () => _device.Acquire(), id =>
             {
                 if (_cloud is { } cloud) cloud.Claim(id, recover: true);
@@ -203,6 +205,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _log.OnAdded += ObserveSpecialAlert;
         StartQuickCaptureWriter();
         _chestViewWriter = Task.Run(WriteChestViewsAsync);
+        LoadCommunityLayers();
         LoadOverlay();
         ExpirePatrolHistory();
         _recordCleanup = Task.WhenAll(
@@ -320,7 +323,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         var cache = _calibration;
         return new
         {
-            CodexActive, TakenNests = _takenNests, ChestRevision = _chestLedger.Revision + Volatile.Read(ref _chestViewRevision),
+            CommunityRun = _communityRun, CodexActive, TakenNests = _takenNests, ChestRevision = _chestLedger.Revision + Volatile.Read(ref _chestViewRevision),
             Cleared = cleared, Screenshot = _shot, FeedbackMark = _feedbackMark, ScreenshotKeyReady = _device.ScreenshotKeyReady,
             live.ActiveLine, DiscoveryRevision,
             RetentionRevision = _journal.RetentionRevision,
@@ -334,10 +337,11 @@ internal sealed partial class Workbench : IAsyncDisposable
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus, UidOverlayFailed,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = collected.Count } : null,
             state.SnapshotSequence, state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
-            state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
+            state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? (state.Plugin == DailyChestsActivity.Spec.Id ? _communityRun?.MapId : null) ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = options, Coverage = reuse ? null : points, FarmRecording = _farmTape?.Stats,
-            RouteName = chest?.Title ?? (state.Plugin is "rewards" or "home" or "daily-chests" or "explore" or "worldLevel" or FarmRecorder.Plugin ? _text(state.RouteName) : state.RouteName),
+            RouteName = chest?.Title ?? (state.Plugin is "rewards" or "home" or "daily-chests" or "explore" or "worldLevel" or "duel" or FarmRecorder.Plugin ? _text(state.RouteName) : state.RouteName),
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions, live.MillProgress,
+            state.ReadOnly, live.DuelObservation,
             PageCurrent = state.State == RunState.Running && live.PageCurrent(device, Environment.TickCount64, state.PageAfterMs),
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs,
@@ -470,16 +474,18 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
     }
 
-    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, WorldLevel.Spec, HomeHub.Spec, DailyChestsActivity.Spec, EggActivity.Spec];
+    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, WorldLevel.Spec, DuelActivity.Spec, HomeHub.Spec, DailyChestsActivity.Spec, EggActivity.Spec];
 
-    private GameLibrary OpenLibrary(string locale) => new(_root, _content, Build, locale, _log, ValidateJob,
+    private GameLibrary OpenLibrary(string locale) => new(_root, _content, Build, locale, _log, job => ValidateJob(job, false),
         pack => PackFiles.ValidateState(pack, Plugins.Select(p => p.Id), ProfileStateVersions(pack.Id)));
 
-    private static void ValidateJob(Job job)
+    private static void ValidateJob(Job job, bool observing)
     {
         if (job == null || job.Rounds is < 0 or > 999 || job.IntervalSec is < 0 or > 86400 ||
             job.Rounds == 0 && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
+        if (DuelActivity.Observing(job) != observing) throw new DataError("error.job");
         if (job.Targets != null && job.Plugin != EggActivity.Spec.Id) throw new DataError("error.job");
+        if (job.Duel != null && job.Plugin != DuelActivity.Spec.Id) throw new DataError("error.job");
         if (job.Lines != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.FarmSettings != null && job.Plugin != Farm.Spec.Id && job.Plugin != FarmBatch.Spec.Id)
             throw new DataError("error.job");
@@ -490,6 +496,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
             job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
             job.Plugin == WorldLevel.Spec.Id ? WorldLevel.Accepts(job) :
+            job.Plugin == DuelActivity.Spec.Id ? DuelActivity.Accepts(job) :
             job.Plugin == HomeHub.Spec.Id ? HomeHub.Accepts(job) :
             job.Plugin == EggActivity.Spec.Id ? EggActivity.Accepts(job) :
             job.Plugin == DailyChestsActivity.Spec.Id ? DailyChestsActivity.Accepts(job) :
@@ -539,12 +546,15 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     private void Start(Job[] jobs, int intent, Workflow? workflow, bool revisit = false, CommunityLaunch? community = null)
     {
+        bool observing = jobs.Any(DuelActivity.Observing);
+        if (observing && (workflow != null || revisit || community != null ||
+            jobs is not [{ Community: null, SourcePack: null }])) throw new DataError("error.job");
         bool destination = community?.Offer.Destination == true;
-        bool limited = destination || community?.Job.Plugin == Rewards.Spec.Id;
+        bool limited = observing || destination || community?.Offer.Chests != null || community?.Job.Plugin == Rewards.Spec.Id;
         var settings = limited ? _settings with { SwitchParty = false, AutoRestart = false } : _settings;
         bool cloud = _cloud is not null;
         if (cloud) settings = settings with { AutoRestart = false, GameExe = "", LauncherExe = "" };
-        if (community != null || revisit) settings = settings with { AutoStartGame = false, RestartFrozenGame = false };
+        if (community != null || revisit || observing) settings = settings with { AutoStartGame = false, RestartFrozenGame = false };
         bool bindClient = !cloud && (settings.AutoStartGame || settings.AutoRestart || settings.RestartFrozenGame);
         if (bindClient && jobs.Length != 0) ValidateGamePaths(settings);
         Func<bool>? sprint = cloud ? null : GameDevice.ShiftDown;
@@ -552,7 +562,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         Func<string, RegionDecision?>? navigation = IsJapanese ? JapaneseClient.Navigation : null;
         Dictionary<string, string>? names = null;
         if (jobs.Length > 0 && !revisit) RequireOcr(settings);
-        if (jobs.Length > 0 && !cloud && GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
+        if (jobs.Length > 0 && !cloud && !observing && GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
         var assets = _library.Assets();
         var routes = new Dictionary<string, Route>();
         var byMap = new Dictionary<string, GameAssets>();
@@ -567,7 +577,13 @@ internal sealed partial class Workbench : IAsyncDisposable
         for (int i = 0; i < jobs.Length; i++)
         {
             var job = jobs[i];
-            ValidateJob(job);
+            // Idle visits were checked individually before waking the device.
+            if (job.Community != null && !revisit)
+            {
+                if (workflow == null) throw new DataError("community.permission");
+                jobs[i] = job = VerifyCommunityPlan(job);
+            }
+            ValidateJob(job, observing);
             if (workflow != null && job.Loop) throw new DataError("error.job");
             try
             {
@@ -618,6 +634,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             bool egg = job.Plugin == EggActivity.Spec.Id;
             bool dailyChests = job.Plugin == DailyChestsActivity.Spec.Id;
             if (job.StartError is { } error) throw error;
+            if (job.Community != null) VerifyCommunityPlan(job);
             if (job.Plugin == FarmBatch.Spec.Id)
             {
                 Route[] lines = [.. job.Lines!.Select(id => BattlePlan.Apply(MixedRoute.Upgrade(routes[id]), job.FarmSettings))];
@@ -653,6 +670,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             try
             {
                 if (egg) return StartEggs(job, session, target);
+                if (dailyChests && community?.Offer.Chests != null)
+                    return StartChestBoard(community.Offer, session, target, combatBridge!);
                 if (dailyChests)
                 {
                     var now = DateTimeOffset.UtcNow;
@@ -680,18 +699,20 @@ internal sealed partial class Workbench : IAsyncDisposable
                     return activity;
                 }
                 if (job.Home is { } home && job.Building == 0 && job.Category != "immediate")
-                    lock (_control) _homeAlarm.ApplyOptions(generation, home);
+                    lock (_control) _homeAlarm.ApplyOptions(generation, home, job.Community);
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId],
                                   levelFlight: routes[job.RouteId].Flight, catalog: destination ? null : KiboCatalog(target.Atlas.Id), denoiseMini: denoiseMini)
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
                               : job.Plugin == WorldLevel.Spec.Id ? new WorldLevel(session, job.Category, job.Quantity)
-                              : new HomeHub(session, job, buildings, _homeSchedule, ArmVisit);
+                              : job.Plugin == DuelActivity.Spec.Id ? new DuelActivity(session, job, _journal)
+                              : CreateHome(session, job, buildings, ArmVisit, generation);
             }
             catch { session.Dispose(); throw; }
         }
         var queue = jobs.Select(job => PrepareHistory(job, routes, denoiseMini, destination)).ToArray();
+        if (observing) queue[0] = queue[0] with { ReadOnly = true };
         lock (_control)
         {
             if (CodexActive) throw new DataError("settings.running");
@@ -699,8 +720,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             if (intent != _intent || _closed) throw new DataError("error.cancelled");
             if (community != null && (community.Offer.Request != _communityRequest || !SessionIdle))
                 throw new DataError("community.expired");
-            if (revisit && _engine.Active) throw new DataError("settings.running");
-            if (revisit && _cloud is { Ready: false }) throw new DataError("cloud.notConnected");
+            if ((revisit || observing) && _engine.Active) throw new DataError("settings.running");
+            if ((revisit || observing) && _cloud is { Ready: false }) throw new DataError("cloud.notConnected");
             if (_engine.Active && _exploration == null && (workflow != null || _engine.View().Workflow != null))
                 throw new DataError("settings.running");
             _engine.Stop();
@@ -713,25 +734,16 @@ internal sealed partial class Workbench : IAsyncDisposable
             else UnbindIdle();
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
             _patrolRoutes = routes;
-            Job[] DueVisits()
-            {
-                lock (_control)
-                {
-                    if (_closed || _homeSuspended || _interactive || Environment.TickCount64 < _nextHomeProbe) return [];
-                    var due = _homeAlarm.DueGroup(DateTimeOffset.UtcNow, generation);
-                    if (due.Length > 0) _nextHomeProbe = Environment.TickCount64 + 15000;
-                    return due;
-                }
-            }
             if (workflow?.Shutdown > 0) _homeAlarm.Cancel();
             generation = _homeAlarm.NewRun();
-            var prepare = PrepareGame(settings, assets, revisit ? null : PrepareMainDesktop);
+            _communityRun = community?.Board;
+            var prepare = observing ? null : PrepareGame(settings, assets, revisit ? null : PrepareMainDesktop);
             if (community != null) StartCommunity(community, queue, Create, settings.GameLocale, prepare);
             else _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown, settings.GameLocale,
-                workflow?.Shutdown > 0 ? null : DueVisits, ReportPatrol,
+                workflow?.Shutdown > 0 || observing ? null : () => DueHomeVisits(generation), ReportPatrol,
                 prepareDevice: prepare);
         }
-        if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
+        if (!observing && jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
     }
 
     /// <summary>The full path of a picture kept when a special kibo was found, or null when there is none.</summary>
@@ -745,16 +757,6 @@ internal sealed partial class Workbench : IAsyncDisposable
             _cleared.Add((at, mapId, until));
             if (_cleared.Count > 64) _cleared.RemoveAt(0);
         }
-    }
-
-    private static Settings ReadSettings(Settings candidate)
-    {
-        var normalized = candidate.Normalize();
-        GameDevice.CheckBindings(normalized.Device.StopKey, normalized.Bindings
-            .Where(pair => !(pair.Key is "attack" or "counter" && pair.Value is "LButton" or "RButton"))
-            .Select(pair => pair.Value)
-            .Concat(normalized.SwitchParty ? normalized.PartyKeys.Split(',') : Array.Empty<string>()));
-        return normalized;
     }
 
     private async Task<Settings> SaveSettingsAsync(Settings candidate, CancellationToken cancel)

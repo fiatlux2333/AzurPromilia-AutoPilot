@@ -13,12 +13,30 @@ internal sealed partial class Workbench
     internal Func<CancellationToken, Task>? PrepareMainDesktop { get; set; }
     internal bool IsolatePads => _settings.SessionPads;
     private int _loginPending = 1;
-    private bool _interactive;
+    private volatile bool _interactive;
+    private volatile bool _takeoverConfirmed;
     internal volatile bool PreviewRequested;
-    private sealed record ChildGameView(string Path, long WindowId, bool Letterboxed);
+    private sealed record ChildGameView(string Path, long WindowId, uint ProcessId, bool Letterboxed);
+    private long _takeoverAt;
     private volatile ChildGameView? _childGame;
 
     private ChildGameView? ChildGame => _childGame is { } game && game.Path == _settings.GameExe ? game : null;
+
+    private ChildGameView? ManualGame => _child && !_closed && _interactive && _takeoverConfirmed &&
+        _cloud == null && ChildGame is { Letterboxed: false } game ? game : null;
+
+    internal bool ManualMouseReady => ManualGame is { } game && ChildGameWindow.ManualTarget(game.WindowId, game.ProcessId);
+
+    internal Task<bool> ManualTurn(int dx, int dy, long sampled, Guid lease, Func<bool> current)
+    {
+        if (ManualGame is not { } game || !current() || !MousePolicy.ValidTurn(dx, dy, sampled, Environment.TickCount64))
+            return Task.FromResult(false);
+        // InputLoop rechecks the grant and target immediately before delivery.
+        // Never wait on the UI or the control lock from the input thread.
+        int control = ControlEpoch;
+        return _local.ManualTurn(game.WindowId, game.ProcessId, dx, dy, sampled, lease,
+            () => current() && control == ControlEpoch && game == ManualGame && sampled >= Volatile.Read(ref _takeoverAt));
+    }
 
     private bool SessionIdle => !_closed && !_updating && !_installingOcr &&
         !Automating && _engine.WhenStopped().IsCompleted;
@@ -85,7 +103,8 @@ internal sealed partial class Workbench
                             resize();
                         }
                     }, out var dimensions, out var pictureEvent);
-                    _childGame = gameWindow.WindowId == 0 ? null : new(game, gameWindow.WindowId, gameWindow.LetterboxedWindow != 0);
+                    _childGame = gameWindow.WindowId == 0 ? null :
+                        new(game, gameWindow.WindowId, gameWindow.ProcessId, gameWindow.LetterboxedWindow != 0);
                     nextCheck = Environment.TickCount64 + (result == false ? 30000 : 1000);
                     if (result.HasValue) RecordSession($"game.borderless={result.Value} {dimensions}", !result.Value);
                     if (pictureEvent is { } picture) _log.Add(picture.Key, picture.Detail);
@@ -107,6 +126,7 @@ internal sealed partial class Workbench
         {
             if (!interactive)
             {
+                _takeoverConfirmed = false;
                 _interactive = _homeSuspended = false;
                 _nextHomeProbe = 0;
                 return;
@@ -117,6 +137,7 @@ internal sealed partial class Workbench
             _codexStop?.Cancel();
             _communityStop?.Cancel();
             _engine.Pause();
+            _takeoverConfirmed = false;
             _interactive = true;
         }
         // Wait for the input thread to process the revocation before admitting manual input.
@@ -129,6 +150,8 @@ internal sealed partial class Workbench
         {
             if (!_interactive || _closed) throw new DataError("error.cancelled");
             _engine.ConfirmTakeover();
+            Volatile.Write(ref _takeoverAt, Environment.TickCount64);
+            _takeoverConfirmed = true;
         }
     }
 }
@@ -237,7 +260,8 @@ internal sealed partial class SessionRpc
         using var acknowledgements = new SemaphoreSlim(1, 1);
         using var images = new SemaphoreSlim(2, 2);
         var admission = new Lock();
-        bool Stale(Request r) => r.Epoch != Volatile.Read(ref epoch) || r.Epoch != completedEpoch || Environment.TickCount64 >= r.Until;
+        bool Stale(Request r) => r.Epoch != Volatile.Read(ref epoch) ||
+            r.Epoch != Volatile.Read(ref completedEpoch) || Environment.TickCount64 >= r.Until;
         using var onLoss = token.Register(w.ReleaseSessionInput);
 
         async Task Acknowledge(long id)
@@ -290,7 +314,7 @@ internal sealed partial class SessionRpc
                         }
                         else if (signal[0] == ButtonSignal) w.Stop(source);
                         else w.SessionEmergency(feedback, source);
-                        completedEpoch = next;
+                        Volatile.Write(ref completedEpoch, next);
                     }
                     if (signal[0] == FeedbackSignal)
                     {
@@ -345,6 +369,15 @@ internal sealed partial class SessionRpc
                         break;
                     case "preview": await w.PreviewLease(value.GetBoolean(), token); break;
                     case "previewReady": w.ConfirmTakeover(); break;
+                    case "manualMouse":
+                        result = new(w.ManualMouseReady ? [1] : [0]);
+                        break;
+                    case "manualTurn":
+                        bool sent = await w.ManualTurn(value.GetProperty("dx").GetInt32(), value.GetProperty("dy").GetInt32(),
+                            value.GetProperty("sampled").GetInt64(), value.GetProperty("lease").GetGuid(),
+                            () => !token.IsCancellationRequested && !Stale(r));
+                        result = new(sent ? [1] : [0]);
+                        break;
                     case "launchGame":
                         w.LaunchSessionGame(() =>
                         {

@@ -32,12 +32,33 @@ public readonly record struct EggPrompt(int Rows, int Offset)
         return best with { Rows = rows };
     }
 
+    // The name and the pickup icon share a row. When a different row is
+    // highlighted, its actual Y gives the wheel direction even in a tall list.
+    internal static EggPrompt ForRow(ReadOnlySpan<(double Score, int X, int Y)> icons, int targetY)
+    {
+        var selected = FromIcons(icons);
+        var target = default(EggPrompt);
+        int error = Pitch / 2;
+        foreach (var (score, x, y) in icons)
+        {
+            int dy = Math.Abs(y - targetY);
+            if (dy >= error || score < MinScore) continue;
+            error = dy;
+            target = FromIcons([(score, x, y)]) with { Rows = selected.Rows };
+        }
+        if (target.Rows != 0 && !target.Selected && selected.Selected)
+            target = target with { Offset = Math.Sign(target.IconY - selected.IconY) };
+        return target;
+    }
+
     public bool TryPickup(int fallbacks, int scrolls) => Selected ||
         Rows > 0 && fallbacks < 2 && (Math.Abs(IconX - 1178) > 3 || scrolls > fallbacks);
 }
 
 public sealed record EggReceipt(string Card, string Loot, PixelRect Center, PixelRect Side)
 {
+    internal bool NeedsLootRead(string card) => Loot.Length == 0 && (Card.Length != 0 || card.Length == 0);
+
     public PixelRect? ChangedFrom(EggReceipt before) =>
         Card.Length != 0 && before.Card.Length == 0 ? Center :
         Loot.Length != 0 && before.Loot.Length == 0 ? Side : null;
