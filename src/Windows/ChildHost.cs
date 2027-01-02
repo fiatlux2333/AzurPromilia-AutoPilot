@@ -114,7 +114,7 @@ public sealed class ChildHost : IAsyncDisposable
                     throw new InvalidOperationException("session.busy");
 
                 if (HostRunning(host.Pid)) throw new InvalidOperationException("session.busy");
-                if (!SessionExit.BeforeConnect()) throw new IOException("session.checkFailed");
+                if (!SessionExit.BeforeConnect(startup)) throw new IOException("session.checkFailed");
                 startup.Advance(StartupStage.Guard);
                 int sid = await MuMuGuard.DuringConnectAsync(async restoreViewer =>
                 {

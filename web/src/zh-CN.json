@@ -523,7 +523,7 @@
   "session.cleanSent": "已向搜狗壁纸组件的启动错误弹窗发送关闭请求",
   "session.cleanUnknown": "子会话前台有未处理的对话框，请在预览中查看",
   "session.filter": "仅子会话与采集",
-  "session.checkFailed": "无法读取部分子会话环境信息，请检查系统权限后重试。",
+  "session.checkFailed": "无法确认子会话状态，请稍后重试。若问题持续，请复制诊断信息反馈。",
   "session.repairFailed": "修复未完成。请重新检测，或在设置中恢复已修改的配置。",
   "session.restoreFailed": "部分配置尚未恢复，已保留备份。请稍后重试。",
   "session.backupConflict": "备份属于另一个工作台数据目录。当前目录不能修复或恢复配置，请切回原目录操作。此限制不影响连接。",
