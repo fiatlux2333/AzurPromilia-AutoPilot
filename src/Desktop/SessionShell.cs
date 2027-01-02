@@ -201,17 +201,23 @@ internal sealed partial class Shell
             case "sessionLaunch":
                 await _controller.LaunchAsync(epoch);
                 return true;
+            case "sessionMouse":
+                if (body.TryGetProperty("mode", out _)) throw new DataError("error.command");
+                return _controller.MouseStatus(this);
             case "sessionView":
                 int width = body.GetProperty("width").GetInt32(), height = body.GetProperty("height").GetInt32();
                 if (width <= 0 || height <= 0) await HideView();
                 else
                 {
+                    bool interactive = body.GetProperty("interactive").GetBoolean();
+                    bool take = interactive && body.TryGetProperty("take", out var requested) && requested.GetBoolean();
+                    int? takeoverEpoch = take ? epoch.GetValueOrDefault() - Volatile.Read(ref _pauseSequence) : null;
                     // The native viewer is a sibling of the browser, in client pixels.
                     var origin = _web!.PointToScreen(default) - PointToScreen(default);
                     await _controller.ViewAsync(this, new WindowInteropHelper(this).Handle,
                         body.GetProperty("x").GetInt32() + (int)Math.Round(origin.X),
                         body.GetProperty("y").GetInt32() + (int)Math.Round(origin.Y), width, height,
-                        body.GetProperty("interactive").GetBoolean());
+                        interactive, takeoverEpoch);
                 }
                 return true;
             default: throw new DataError("error.command");
@@ -219,6 +225,22 @@ internal sealed partial class Shell
     }
 
     internal nint BrowserHandle => _web?.Handle ?? 0;
+
+    internal void SendSessionRelease()
+    {
+        if (!_ready || _closing.IsCancellationRequested) return;
+        try { _web?.CoreWebView2?.PostWebMessageAsJson("""{"event":"sessionRelease"}"""); }
+        catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Session release: {0}", error.GetType().Name);
+            ResetView();
+        }
+    }
+
+    internal void FocusSessionPage()
+    {
+        if (IsActive && _ready && !_closing.IsCancellationRequested) _web?.Focus();
+    }
 
     private Task HideView() => _controller.ViewAsync(this, new WindowInteropHelper(this).Handle, 0, 0, 0, 0, false);
 

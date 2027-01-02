@@ -219,10 +219,20 @@ public sealed class ChildHost : IAsyncDisposable
         finally { gate.Release(); }
     }
 
+    public nint ManualInputWindow(nint parent) =>
+        view is { Interactive: true } active && active.Parent == parent ? active.InputWindow : 0;
+
+    // Like Place and Reveal this runs on the owner dispatcher. Disabling
+    // the embedded HWND must not wait for the host's launch/stdio semaphore.
+    public void ReleaseManualInput()
+    {
+        if (view is { Interactive: true } active) active.LockInput();
+    }
+
     // Called on the owner dispatcher. Keep its context across the gate wait.
     CancellationTokenSource? scalingCheck;
     public async Task ViewAsync(nint parent, nint browser, int x, int y, int width, int height, bool interactive,
-        CancellationToken token, Action<string, bool>? report = null)
+        CancellationToken token, Action<string, bool>? report = null, Func<bool>? allowInput = null)
     {
         scalingCheck?.Cancel();
         await gate.WaitAsync(token);
@@ -240,6 +250,8 @@ public sealed class ChildHost : IAsyncDisposable
                 view.Place(x, y, width, height, interactive);
                 host.EnsureOnline();
                 bool mismatch = !view.Fits(width, height, out detail);
+                if (interactive && allowInput != null && (!allowInput() || WindowTarget.GetForegroundWindow() != parent))
+                    throw new OperationCanceledException();
                 view.Reveal(interactive);
                 if (mismatch) report?.Invoke($"preview.layout {detail}", false);
                 if (verify) _ = VerifyScaling(host, detail, report);
