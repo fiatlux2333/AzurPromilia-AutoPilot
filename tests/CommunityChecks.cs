@@ -258,6 +258,7 @@ internal static partial class Program
         string directDrop = direct.Replace("flying+near:lower",
             "flying+near:orient\",\"flying+near+!deepened:descend");
         var dropRules = Read(directDrop).Routine!;
+        ChestApproachChecks(directDrop, dropRules);
         Check(dropRules.DirectDescent && !dropRules.VerifyDeparture &&
             Read(directDrop.Replace("flying+probed+!other:descend@start",
                 "flying+heightGap:measure@start")).Routine!.VerifyDeparture, "departure verification requires measure");

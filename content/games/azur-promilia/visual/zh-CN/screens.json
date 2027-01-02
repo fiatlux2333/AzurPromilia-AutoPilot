@@ -39,6 +39,8 @@
     "millCollect":{"area":"millBasket","minScore":0.75,"file":"home_hatch_collect_2560x1440_555_728.png"}
   },
   "products": {
+    "lootCurrency":["尤尼"],
+    "lootEssence":["灵粹","灵萃","精华"],
     "eggPrefix":["恒光"],
     "eggNoun":["蛋"],
     "eggRare":["闪光","星彩","异色"],

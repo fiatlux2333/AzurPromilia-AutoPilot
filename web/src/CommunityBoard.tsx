@@ -5,6 +5,7 @@ import { emergencyStop, useWorkspace } from './workspace'
 import { mapName, t } from './text'
 import { report } from './ui'
 import { defaultRouteUi, routeMaps, routeEntry, chestAttempts, validChestLines } from './communityModel'
+import { ChestHistory } from './ChestHistory'
 import type { CommunityPanel, CommunityRow, Outcome, RoutePoint } from './communityModel'
 import type { Point } from './model'
 import { PluginScreen } from './PluginScreen'
@@ -167,15 +168,7 @@ function RouteBoard({ row, panel }: { row: CommunityRow; panel: CommunityPanel }
     coordinates: item && <span>X {data.x} · Y {data.y} · Z {data.z}</span>,
     segment: item && planned && <strong>{t('board.segment', { n: item.segment })} · {first + 1}
       {last > first && (last > first + 1 ? ' → … → ' : ' → ') + (last + 1)}</strong>,
-    history: records && <section className="sdk-history">
-        {!history.length && <p>{t('board.noHistory')}</p>}
-        {[...history].reverse().map((h, i) => <article key={i}>
-          <div className="caption"><strong>{h.id.split('-').at(-1)} · {t('board.' + h.status)}</strong>
-            <small>{new Date(h.at).toLocaleTimeString()}</small></div>
-          <small>{h.mimic && t('board.mimic') + ' · '}{h.status === 'taken' ?
-            t('board.reward', { n: h.yuni ?? 0, e: h.essence }) : t('board.' + h.reason, undefined, h.reason) ?? h.reason}</small>
-        </article>)}
-      </section>,
+    history: records && <ChestHistory history={history}/>,
     points: !records && <div ref={list} className="sdk-list">{points.map((p, i) =>
           <div key={p.id} className="sdk-choice">
             {!offer && !running && <input type="checkbox" aria-label={p.id} disabled={locked}

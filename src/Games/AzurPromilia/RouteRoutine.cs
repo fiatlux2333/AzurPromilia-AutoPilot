@@ -75,6 +75,32 @@ public sealed class RouteRoutine
     public string[] Controls { get; }
     public string[] Retry { get; }
     public string[] Priority { get; }
+    public sealed record Approach((int East, int North)[] Via, int ExtraM, int EntryM);
+    private readonly Dictionary<string, Approach> approaches = [];
+    public Approach? ApproachFrom(string? from, string to) =>
+        from == null || approaches.Count == 0 ? null : approaches.GetValueOrDefault($"{from}>{to}");
+
+    private void ReadApproaches(JsonElement routes)
+    {
+        Require(routes.GetPropertyCount() is >= 1 and <= 64);
+        foreach (var item in routes.EnumerateObject())
+        {
+            Require(Regex.IsMatch(item.Name, @"^(?:chest-[0-9]{1,4}-[0-9]{1,9}|tp-[a-z0-9-]{1,20})>chest-[0-9]{1,4}-[0-9]{1,9}\z"));
+            var route = item.Value;
+            CommunityArchive.Exact(route, "via", "extraM", "entryM");
+            int extra = route.GetProperty("extraM").GetInt32(), entry = route.GetProperty("entryM").GetInt32();
+            var via = route.GetProperty("via");
+            Require(extra is >= 0 and <= 30 && entry is >= 0 and <= 8 && via.GetArrayLength() is >= 1 and <= 5);
+            var points = via.EnumerateArray().Select(point =>
+            {
+                CommunityArchive.Exact(point, "east", "north");
+                int east = point.GetProperty("east").GetInt32(), north = point.GetProperty("north").GetInt32();
+                Require(east is >= -200 and <= 200 && north is >= -200 and <= 200);
+                return (east, north);
+            }).ToArray();
+            approaches.Add(item.Name, new(points, extra, entry));
+        }
+    }
     // Skip object inference when no rule depends on it and an isolated
     // object detection would be ignored, regardless of the kind of F press.
     public bool UsesMimicModel => rules["enemy"].Any(r => r.Yes.Contains("mimic") || r.No.Contains("mimic")) ||
@@ -113,6 +139,11 @@ public sealed class RouteRoutine
         DirectDescent = DirectFacing && flow!["start"].Any(row => row.Action == "descend") &&
             !flow["start"].Any(row => row.Action == "lower");
         VerifyDeparture = DirectDescent && flow!.Values.Any(rows => rows.Any(row => row.Action == "measure"));
+        if (routine.TryGetProperty("approaches", out var routes))
+        {
+            keys.Add("approaches");
+            ReadApproaches(routes);
+        }
         CommunityArchive.Exact(routine, [.. keys]);
         if (hasUi)
         {

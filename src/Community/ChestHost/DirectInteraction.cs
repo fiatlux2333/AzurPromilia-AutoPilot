@@ -31,6 +31,7 @@ public sealed partial class DirectChests
         _beforeReward = _turnAt = _rewardAt = _quietAt = 0;
         _scan = _blindAtLanding = 0;
         _earned = _reported = null;
+        _loot = new();
         _combatFix = false;
         _blindFrom = null;
         _shiftProbed = false;
@@ -94,6 +95,7 @@ public sealed partial class DirectChests
             _baseline = bars;
             _beforeReward = snap.Reward.ConfirmedAtMs ?? 0;
             _firstPress = frame.CapturedMs;
+            if (_useLoot) _loot.Baseline(frame);
         }
         _probing = blind;
         if (blind && VerifyFacing && !_ground && !FacingConfirmed) _unverifiedPress = true;
@@ -122,15 +124,22 @@ public sealed partial class DirectChests
 
     private void ReadReward(RewardEvidence reward, RunContext run)
     {
-        if (reward.ConfirmedAtMs is not { } at || at <= Math.Max(_firstPress, _beforeReward) || _earned != null) return;
+        if (reward.ConfirmedAtMs is not { } at || at <= Math.Max(_firstPress, _beforeReward) ||
+            !WantsAmount(at)) return;
         if (_reported != reward)
         {
             _reported = reward;
             run.Log.Add("dailyChests.interact", $"direct id={_spec.ChestId} evidence={reward.Kind} yuni={reward.YuniAmount} essence={reward.EssenceCount} source={reward.EvidenceSource}");
         }
-        if (!reward.MeetsThreshold(options.RewardMinYuni)) return;
-        _earned = reward;
-        _rewardAt = run.NowMs;
+        var merged = ChestRewardTracker.Merge(_earned, reward, options.RewardMinYuni);
+        if (merged == null) return;
+        if (_earned == null)
+        {
+            _rewardAt = run.NowMs;
+            run.Release();
+            _turnSign = null;
+        }
+        _earned = merged;
     }
 
     private ChestOutcome ConfirmedReward(long now, RewardEvidence reward) =>
@@ -153,13 +162,7 @@ public sealed partial class DirectChests
     {
         long now = run.NowMs;
         var reward = snap.Reward;
-        if (_earned != null)
-        {
-            if (_fighting && !CombatSettled(frame, scene, run, cancel) && now - _rewardAt < 2600) return Pending;
-            if (!_fighting && _descents > 0 && !_stablePosition && now - _rewardAt < 1000 &&
-                !Locate(frame, scene, run, cancel)) return Pending;
-            return Exit(run, ConfirmedReward(now, _earned));
-        }
+        if (_earned != null) return FinishReward(frame, scene, run, cancel, _earned);
         long elapsed = now - _pressedAt;
         if (!_interacting && elapsed > 2400) return null;
         var bars = ReadBars(frame, snap, out string source);
@@ -344,8 +347,10 @@ public sealed partial class DirectChests
             return null;
         }
         var next = ChestRequest.LandingHop(Target, _position, destination, atlas.UnitsPerMeter);
-        // Restore clearance before moving sideways across an unverified edge.
-        if (!_evading && scene.Flying && _z < _spec.ChestPosition.Z + 1.4 && Adjust(run, _spec.ChestPosition.Z + 1.9)) return Pending;
+        // A local mounted correction must not undo the descent just completed.
+        bool local = !_fighting && tour.Routine?.DirectDescent == true && _distance <= 2.4;
+        if (!local && !_evading && scene.Flying && _z < _spec.ChestPosition.Z + 1.4 &&
+            Adjust(run, _spec.ChestPosition.Z + 1.9)) return Pending;
         double desired = Geometry.Bearing(_position, next);
         double yaw = Geometry.Turn(camera, desired + _drift.Trim);
         if (Math.Abs(yaw) > 15) return Aim(run, scene, yaw);

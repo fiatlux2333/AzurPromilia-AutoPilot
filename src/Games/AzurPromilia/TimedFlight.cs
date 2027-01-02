@@ -38,6 +38,8 @@ public sealed partial class TimedFlight : IRouteTravel
     public bool HasLayers => _planner.Layers != null;
 
     private readonly bool _knownDeparture;
+    private WorldPoint? _localDeparture;
+    internal bool PreferLocalDeparture { get; init; }
     internal Func<int, WorldPoint, bool>? ReadyForAlignment { get; init; }
 
     public TimedFlight(GameSession game, AtlasInfo atlas, Route route) : this(game, atlas, route, null) { }
@@ -74,11 +76,20 @@ public sealed partial class TimedFlight : IRouteTravel
 
     // A caller that has already stopped and refined XY can execute the last
     // absolute height hold in place, without steering back to the authored XY.
-    public void TargetFinalHeight(WorldPoint measured)
+    public void TargetFinalHeight(WorldPoint measured, double? pauseZ = null)
     {
         var point = _route.Points[^1];
         if (point is not { Travel: Travel.Air, Kind: WaypointKind.Stop, HoldTarget.Z: not null } ||
             _vertical.Pending) throw new DataError("route.verticalTarget");
+        if (pauseZ is double level)
+        {
+            // An intermediate hold is downward only. Keep the authored endpoint
+            // intact so the next fresh fix can resume the remaining displacement.
+            if (EstimatedZ is not double current || !(level > point.HoldTarget.Z && level < current))
+                throw new DataError("route.verticalTarget");
+            point = point with { HoldTarget = point.HoldTarget with { Z = level },
+                AltitudeSeconds = FlightSpeed.ReferenceSeconds(level - current) };
+        }
         Target(_route.Points.Length - 1, measured, true, true, point with { X = measured.X, Y = measured.Y });
         _arrived = true;
     }
@@ -134,10 +145,15 @@ public sealed partial class TimedFlight : IRouteTravel
         _lastInteract = _noPromptAt = 0;
         _atDestination = false;
         _wasControlling = carry;
+        // The previous fix only seeds the minimap search. Require fresh stable
+        // frames before launch, with the usual map fallback on loss of position.
+        _localDeparture = PreferLocalDeparture && index == 0 && !continuous &&
+            point is { Kind: WaypointKind.Takeoff, Teleport: null } ? lastMeasured : null;
         if (!continuous || point.Teleport != null)
         {
             _game.Scanner?.Reset();
-            _position.Reset(point.Teleport, lastMeasured, point, requireTeleport: _knownDeparture && point.Teleport.HasValue);
+            if (_localDeparture is { } near) _position.ReacquireNear(near);
+            else _position.Reset(point.Teleport, lastMeasured, point, requireTeleport: _knownDeparture && point.Teleport.HasValue);
         }
         if (point.Teleport is { } a) _used.Add(a);
         _continuity = _game.Discontinuity;
@@ -150,6 +166,7 @@ public sealed partial class TimedFlight : IRouteTravel
         _game.Scanner?.Reset();
         _movement.Reset();
         if (_return?.Point is { } point) _position.ReacquireNear(point);
+        else if (_localDeparture is { } near) _position.ReacquireNear(near);
         else _position.Reset(_wasControlling ? null : _target?.Teleport, departure: _target);
         _reviewing = false;
         _launch.Reobserve();

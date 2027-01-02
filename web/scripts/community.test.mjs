@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { calculate } from './community-calculate.mjs'
-import { updateCount } from '../src/communityModel.ts'
+import { updateCount, chestReceipt } from '../src/communityModel.ts'
 import { communityCards, visibleScreen, screenText, routeMaps, routeEntry, defaultRouteUi, chestAttempts, validChestLines, defaults, validArgs, observationPlan, initialPresets, initialPanel, copyDraft, codexCards } from '../src/communityModel.ts'
 
 test('one card per ID, numeric upgrade, rollback and blocked history', () => {
@@ -73,6 +73,15 @@ test('rejected teleport landings stay selectable without erasing earlier chest r
   const prior = { id: 'one', status: 'unopened', reason: 'direct_unconfirmed' }
   assert.equal(chestAttempts([prior, rejected]).get('one'), 'unopened')
   assert.equal(chestAttempts([{ ...rejected, reason: 'nav.stalled' }]).get('one'), 'review')
+})
+
+test('receipt keeps unknown currency separate from confirmed items', () => {
+  for (const yuni of [undefined, null, 0, 15, 199]) {
+    assert.deepEqual(chestReceipt({ yuni, essence: 1 }), { yuni: undefined, essence: true, materials: [] })
+  }
+  const materials = [{ name: '火元素微粒', count: 1, kind: 'material' }, { name: '灵粹', count: 1, kind: 'essence' }]
+  assert.deepEqual(chestReceipt({ yuni: 215, essence: 1, materials }), { yuni: 215, essence: false, materials })
+  assert.deepEqual(chestReceipt({ yuni: 200, essence: 0 }), { yuni: 200, essence: false, materials: [] })
 })
 
 test('chest confirmation requires drawable paths and exactly the requested IDs', () => {

@@ -38,11 +38,31 @@ public sealed record ChestRequest(string MapId, int Limit, int DistanceCm, int F
     public static bool ClearOfLid(double distance, bool beforeDrop) =>
         double.IsFinite(distance) && distance >= (beforeDrop ? 1.1 : .95);
 
+    // A corrected three-fix window that already clears the lid need not
+    // chase the extra braking margin. Over the lid, stop short and refine again.
+    public static double? DropTarget(double distance, double nearest, int corrections, double? z, double goal)
+    {
+        if (!double.IsFinite(distance + nearest + goal) || distance is < 0 or > 2.4) return null;
+        if (ClearOfLid(nearest, false) && ClearOfLid(distance, corrections == 0)) return goal;
+        return corrections >= 2 && z > goal + 6 ? goal + 4.5 : null;
+    }
+
+    // The first short hold can turn the mount without producing much travel.
+    // Use measured outward progress to lengthen a subsequent tap, never an inward one.
+    public static int OffsetPulse(double distance, double goal, double speed, bool high,
+        double? previous, int previousMs)
+    {
+        int ms = (int)Math.Round(1000 * Math.Abs(distance - goal) / speed);
+        if (previous < goal && distance < goal && distance - previous < .15)
+            ms = Math.Max(ms, previousMs + 45);
+        return Math.Clamp(ms, 55, high ? 210 : 120);
+    }
+
     public static int OffsetAxis(WorldPoint chest, WorldPoint pad, WorldPoint here, double distance,
-        double camera, double goal)
+        double camera, double goal, int side = 0)
     {
         double radial = Geometry.Bearing(chest, distance < .25 ? pad : here);
-        return ApproachWindow.Eighth(camera, radial + (distance > goal ? 180 : 0));
+        return ApproachWindow.Eighth(camera, radial + (distance > goal ? 180 : 0)) + Math.Sign(side);
     }
 
     public static (double Z, string Source, bool Verify) DepartureHeight(double estimate, double chest,

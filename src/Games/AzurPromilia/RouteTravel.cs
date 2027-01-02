@@ -14,7 +14,8 @@ public static partial class RouteMovement
 {
     // Known landing height from a verified TP or from a completed ground interaction.
     public static IRouteTravel Depart(GameSession game, AtlasInfo atlas, Route route, double originZ,
-        Func<int, WorldPoint, bool>? readyForAlignment = null, bool verifyDepartureHeight = false)
+        Func<int, WorldPoint, bool>? readyForAlignment = null, bool verifyDepartureHeight = false,
+        bool preferLocalDeparture = false)
     {
         if (!double.IsFinite(originZ) || route.MapId != atlas.Id || !route.Flight ||
             route.FlightReference != FlightSpeed.ReferencePanel || route.Points is not [{ Kind: WaypointKind.Takeoff }, ..])
@@ -22,6 +23,7 @@ public static partial class RouteMovement
         return new TimedFlight(game, atlas, route, originZ)
         {
             ReadyForAlignment = readyForAlignment,
+            PreferLocalDeparture = preferLocalDeparture,
             VerifyDepartureHeight = verifyDepartureHeight && game.Settings.CalibrateFlight
         };
     }

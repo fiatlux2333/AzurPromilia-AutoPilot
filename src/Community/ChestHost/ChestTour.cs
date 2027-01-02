@@ -1,13 +1,15 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Vision;
 using Apap.Plugins.DailyChests;
 
 namespace Apap.Community.ChestHost;
 
 public enum LandingSupport { Full, Inset, OverBox, NoFloor, Ledge, Gap, Canopy }
 
-public sealed record ChestVisit(string Id, DateTimeOffset At, string Status, string Reason, bool Mimic, int? Yuni, int Essence);
-public sealed record ChestLeg(Route Route, double Origin, double End, bool Connected);
+public sealed record ChestVisit(string Id, DateTimeOffset At, string Status, string Reason, bool Mimic, int? Yuni,
+    int Essence, LootItem[]? Materials = null);
+public sealed record ChestLeg(Route Route, double Origin, double End, bool Connected, string? ApproachFrom = null);
 public sealed record ChestStop(ChestCheckpointSpec Spec, ChestLeg Leg, ChestLeg Rescue, int Segment,
     bool Cave, WalkApproachSpec? Walk, WorldPoint? Exit = null, bool ReverseEntry = false)
 {
@@ -50,7 +52,7 @@ public sealed partial class ChestTour
 
     private ChestVisit[] Read() => File.Exists(file) ? JsonFile.Read<ChestVisit[]>(file) : [];
 
-    public void Record(ChestStop stop, ChestOutcome outcome)
+    public void Record(ChestStop stop, ChestOutcome outcome, LootItem[]? materials = null)
     {
         outcome.Validate();
         bool empty = outcome.Status == ChestOutcomeStatus.Empty;
@@ -66,7 +68,7 @@ public sealed partial class ChestTour
             _ => seen ? "unopened" : empty ? "empty" : "review"
         };
         var visit = new ChestVisit(stop.Id, DateTimeOffset.UtcNow, status,
-            outcome.Reason, outcome.MimicTriggered, outcome.Reward?.YuniAmount, outcome.Reward?.EssenceCount ?? 0);
+            outcome.Reason, outcome.MimicTriggered, outcome.Reward?.YuniAmount, outcome.Reward?.EssenceCount ?? 0, materials);
         lock (Journal)
         {
             var next = Read().Append(visit).ToArray();
@@ -300,7 +302,7 @@ public sealed partial class ChestTour
                     prior.Spec.ExitPolicy != ChestExitPolicy.SegmentEndTeleport &&
                     (prior.Exit != null || !FlightPlanner.CoveredLaunch(atlas, mesh, prior.At, prior.Spec.ChestPosition.Z)) &&
                     ShouldLink(prior, cp, pad);
-                leg = link ? Flight(cp, prior!.At, prior.Spec.ChestPosition.Z, null, prior.Exit) : rescue;
+                leg = link ? Flight(cp, prior!.At, prior.Spec.ChestPosition.Z, null, prior.Exit, prior.Id) : rescue;
             }
             if (!leg.Connected) segment++;
             prior = new(cp, leg, rescue, segment, cave, s.WalkApproach, exit, reverse);
@@ -321,7 +323,7 @@ public sealed partial class ChestTour
     {
         // TimedFlight attributes GroundRise to the first departure even when already hovering.
         double origin = airborne ? z - FlightSpeed.GroundRise : z;
-        if (!stop.Cave) return Flight(stop.Spec, from, origin, null, exit);
+        if (!stop.Cave) return Flight(stop.Spec, from, origin, null, exit, stop.Leg.ApproachFrom);
         var leg = stop.Leg;
         var points = leg.Route.Points.ToArray();
         points[0] = Hold(from, origin + FlightSpeed.GroundRise, points[0].HoldTarget!.Z!.Value, true, null);
@@ -382,12 +384,37 @@ public sealed partial class ChestTour
         return null;
     }
 
-    private ChestLeg Flight(ChestCheckpointSpec cp, WorldPoint start, double origin, Waypoint? pad, WorldPoint? exit)
+    private ChestLeg Flight(ChestCheckpointSpec cp, WorldPoint start, double origin, Waypoint? pad, WorldPoint? exit,
+        string? previous = null)
     {
         var box = cp.ChestPosition.ToWorld2D();
         double floor = cp.ChestPosition.Z;
         var ov = Override(cp);
         var opening = Opening(cp, box, ov);
+        var anchor = pad == null ? null : Pad(pad);
+        var source = anchor?.Name ?? previous;
+        // Package bends are relative to the destination in scene metres. A rescue
+        // has its own origin and must never inherit bends from the failed link.
+        var approachRule = Routine is { DirectDescent: true } routine ? routine.ApproachFrom(source, cp.ChestId) : null;
+        var bends = new List<WorldPoint>();
+        if (approachRule != null && ov?.BeforeTransitMapXY is not { Length: > 0 } &&
+            ov?.UnderCanopy != true && ov?.LevelDepartureMapXY == null)
+        {
+            foreach (var (east, north) in approachRule.Via)
+                bends.Add(new(box.X + east * atlas.UnitsPerMeter, box.Y - north * atlas.UnitsPerMeter));
+            var path = bends.Prepend(exit ?? start).Append(box).ToArray();
+            double length = path.Zip(path.Skip(1), atlas.DistanceMeters).Sum();
+            if (bends.Any(p => !atlas.Contains(p)) || length > atlas.DistanceMeters(path[0], box) + 180 ||
+                approachRule.EntryM > 0 && (ov?.CapCruiseToViewpoint != true ||
+                    atlas.DistanceMeters(bends[^1], box) is < 4 or > 24 || !ClearLaunch(bends[^1], floor)))
+                bends.Clear();
+        }
+        if (bends.Count == 0) approachRule = null;
+        if (approachRule is { EntryM: > 0 })
+        {
+            opening = bends[^1];
+            bends.RemoveAt(bends.Count - 1);
+        }
         var side = Geometry.Bearing(box, opening ??
             (FlightPlanner.CoveredLaunch(atlas, mesh, box, floor) ? cp.ViewpointPosition : start));
         var end = Geometry.Offset(box, side, 1.45 * atlas.UnitsPerMeter);
@@ -422,8 +449,8 @@ public sealed partial class ChestTour
             low.Add(cp.ViewpointPosition);
             via.RemoveRange(drop, via.Count - drop);
         }
+        via.AddRange(bends);
         via.Add(outer);
-        var anchor = pad == null ? null : Pad(pad);
         var level = anchor != null && anchor.Name == ov?.PreferredTeleport ? ov.LevelDepartureMapXY : null;
         var departure = (level ?? anchor?.DepartureClearMapXY ?? []).Select(Convert).ToList();
         if (exit is { } edge && atlas.DistanceMeters(start, edge) > 1.0) departure.Add(edge);
@@ -446,6 +473,7 @@ public sealed partial class ChestTour
         if (bend is { } pass) via.Insert(0, pass);
         if (level != null || ov?.CapCruiseToViewpoint == true)
             height = Math.Max(origin + FlightSpeed.GroundRise, floor + cp.ViewpointAltitudeAboveChestMeters + (level != null ? 0 : 9));
+        if (approachRule != null) height += approachRule.ExtraM;
         from = departure.LastOrDefault(start);
         foreach (var to in via)
         {
@@ -461,21 +489,24 @@ public sealed partial class ChestTour
         for (int i = 0; i < departure.Count; i++)
             points.Add(Hold(departure[i], leaveZ, i + 1 == departure.Count ? height : leaveZ, false, null));
         foreach (var p in via.SkipLast(1))
-            points.Add(new(p.X, p.Y, WaypointKind.Pass, Radius: 2, Travel: Travel.Air));
+            points.Add(approachRule != null ? Hold(p, height, height, false, null) :
+                new(p.X, p.Y, WaypointKind.Pass, Radius: 2, Travel: Travel.Air));
         points.Add(Hold(outer, height, height, false, null));
+        ChestLeg Finish(double z) => Leg(cp, points, origin, z) with { ApproachFrom = approachRule == null ? null : source };
         // Keep the surveyed horizontal entrance above obstacles. The last
         // stationary descent always follows a separate, braked XY stop.
         bool direct = Routine?.DirectDescent == true;
         if (direct && low.Count == 0 && atlas.DistanceMeters(outer, end) <= 1.5)
         {
             points.Add(Hold(outer, height, floor, false, null));
-            return Leg(cp, points, origin, floor);
+            return Finish(floor);
         }
-        double approach = low.Count == 0 ? floor + 2 : floor + cp.ViewpointAltitudeAboveChestMeters + (ov?.TransitLiftMeters ?? 0);
+        double approach = low.Count == 0 ? floor + Math.Max(2, approachRule?.EntryM ?? 0) :
+            floor + cp.ViewpointAltitudeAboveChestMeters + (ov?.TransitLiftMeters ?? 0);
         points.Add(Hold(outer, height, approach, false, null));
         foreach (var p in low)
             points.Add(Hold(p, approach, approach, false, null));
-        if (approach != floor + 2 && (!direct || atlas.DistanceMeters(points[^1].Position, end) > 1.5))
+        if (low.Count > 0 && approach != floor + 2 && (!direct || atlas.DistanceMeters(points[^1].Position, end) > 1.5))
         {
             points.Add(Hold(low[^1], approach, floor + 2, false, null));
             approach = floor + 2;
@@ -485,9 +516,9 @@ public sealed partial class ChestTour
         if (direct)
         {
             points.Add(Hold(points[^1].Position, approach, floor, false, null));
-            return Leg(cp, points, origin, floor);
+            return Finish(floor);
         }
-        return Leg(cp, points, origin, floor + 2);
+        return Finish(floor + 2);
     }
 
     private ChestLeg Passage(PlannedChestSegment s, ChestCheckpointSpec cp, ChestStop? previous)

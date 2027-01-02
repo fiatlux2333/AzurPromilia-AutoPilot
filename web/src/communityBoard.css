@@ -29,4 +29,14 @@
 .sdk-history { padding:0 14px; overflow-y:auto; flex:1 }
 .sdk-history article { padding:12px 0; border-bottom:1px solid var(--stroke) }
 .sdk-history small { color:var(--sub); overflow-wrap:anywhere }
+.sdk-history article > header { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px;
+  margin-bottom:6px; font-size:13px; font-variant-numeric:tabular-nums }
+.sdk-history header span,.sdk-history time { color:var(--sub); font-size:12px }
+.sdk-history header .taken { color:var(--green-text) }
+.sdk-history time { margin-left:auto }
+.sdk-receipt { display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:4px; font-size:12px }
+.sdk-receipt > span,.sdk-receipt > small { background:var(--muted); border-radius:5px; padding:3px 7px;
+  font-size:12px; line-height:18px; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.sdk-receipt .sdk-yuni { background:var(--active); color:var(--ink) }
+.sdk-receipt .sdk-yuni strong { margin-left:2px; font-size:15px; font-weight:750 }
 .sdk-board .sdk-chest-pin.visited.hot { background:#c4d3da; color:#364752 }

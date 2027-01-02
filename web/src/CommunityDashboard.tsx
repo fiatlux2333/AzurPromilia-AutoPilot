@@ -125,7 +125,7 @@ function Content({ block, view, state, edit, entries, preview }: Props & { block
     case 'checklist': {
       const checked = value as number[]
       return <>
-        <small>{t('community.checked', { count: checked.length, total: block.choices.length })}</small>
+        <small>{t('community.checklistProgress', { count: checked.length, total: block.choices.length })}</small>
         <progress aria-label={label} value={checked.length} max={block.choices.length}/>
         <div className="cd-scroll">{block.choices.map((choice, i) => <label key={i} className="cd-row">
           <input type="checkbox" checked={checked.includes(i)} onChange={() => change(toggleItem(checked, i))}/>

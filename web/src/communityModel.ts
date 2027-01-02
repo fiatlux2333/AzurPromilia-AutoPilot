@@ -131,7 +131,18 @@ export function observationPlan(action: Action, args: Args) {
 export type Filter = 'unowned' | 'owned' | 'unreached' | 'needStarBond' | 'variant' | 'normal' | 'watched'
 export type CommunityView = DashboardView | { source: 'codex'; filters: Filter[]; sort: 'id' | 'missing' | 'name' }
   | { source: 'draft'; groups: string[]; slots: number; choices: string[] }
-export type ChestVisit = { id: string; at: string; status: 'taken' | 'unopened' | 'empty' | 'review'; reason: string; mimic: boolean; yuni?: number; essence: number }
+export type ChestVisit = {
+  id: string; at: string; status: 'taken' | 'unopened' | 'empty' | 'review'; reason: string; mimic: boolean
+  yuni?: number; essence: number; materials?: { name: string; count: number; kind: 'material' | 'essence' }[]
+}
+export function chestReceipt(visit: ChestVisit) {
+  const materials = visit.materials?.filter(m => Number.isSafeInteger(m.count) && m.count > 0) ?? []
+  return {
+    yuni: Number.isSafeInteger(visit.yuni) && (visit.yuni ?? 0) >= 200 ? visit.yuni : undefined,
+    essence: visit.essence > 0 && !materials.some(m => m.kind === 'essence'),
+    materials,
+  }
+}
 // Older hosts recorded rejected teleport landings as chest attempts.
 export function chestAttempts(history: ChestVisit[]) {
   return new Map(history.filter(h => !(h.status === 'review' && h.reason === 'nav.originFar'))

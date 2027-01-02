@@ -105,6 +105,14 @@ def main():
     chest_meta, direct, _ = read_plugin(build(DOC / "chest-direct"), False)
     assert direct["workspace"] == "chestRoute"
     assert api("route.routine")["example"] == direct["routine"]
+    leg = {"via": [{"east": -58, "north": 158}], "extraM": 18, "entryM": 0}
+    def with_leg(route, key="tp-03>chest-101-102008"):
+        return dict(direct, routine=dict(direct["routine"], approaches={key: route}))
+    validate(chest_meta, with_leg(leg))
+    reject(lambda: validate(chest_meta, with_leg(leg, "*>chest-101-102008")), "community.schema")
+    for invalid in (dict(leg, via=[]), dict(leg, via=leg["via"] * 6), dict(leg, extraM=31),
+                    dict(leg, entryM=-1), dict(leg, via=[dict(east=201, north=0)]), dict(leg, script="bad")):
+        reject(lambda: validate(chest_meta, with_leg(invalid)), "community.schema")
     from community_api import decide
     from community_pack import check
     assert decide(direct, "flow.scan", {"flying": True, "probed": True}, check)["candidates"] == ["descend@start", "search"]

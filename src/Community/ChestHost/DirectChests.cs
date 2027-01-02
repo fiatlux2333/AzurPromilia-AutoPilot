@@ -27,7 +27,8 @@ public sealed partial class DirectChests : IActivity
         (this.game, this.atlas, this.tour, this.stops, this.request, this.bridge) =
             (game, atlas, tour, stops, request, bridge);
         _detectMimic = tour.Routine?.UsesMimicModel ?? true;
-        vision = new(new(plan.ModelPath, plan.TemplateDir), game.ReadHudText, locale, labels);
+        _useLoot = labels == null && locale == "zh-CN";
+        vision = new(new(plan.ModelPath, plan.TemplateDir) { ReadHudRewards = !_useLoot }, game.ReadHudText, locale, labels);
         try { _signals = new(content, plan.TemplateDir); }
         catch { vision.Dispose(); throw; }
     }
@@ -175,6 +176,14 @@ public sealed partial class DirectChests : IActivity
             frame.Sequence > 0 && frame.Sequence <= _sequence) return Pending;
         _sequence = frame.Sequence;
         _stamp = frame.CapturedMs;
+        if (_useLoot && _firstPress != 0 && WantsAmount(now))
+        {
+            await ReadLoot(frame, run, cancel).ConfigureAwait(false);
+            if (!game.IsCurrent(frame)) return Pending;
+        }
+        // Once a receipt is confirmed, no prompt, mount or enemy inference is needed.
+        if (_useLoot && _earned != null)
+            return settling ? Pending : FinishReward(frame, scene, run, cancel, _earned);
         if (_turnSign is int sign)
         {
             ContinueTurn(frame, scene, run, cancel, sign);
@@ -197,7 +206,7 @@ public sealed partial class DirectChests : IActivity
         cancel.ThrowIfCancellationRequested();
         if (snap.FrameSequence != frame.Sequence || !game.IsCurrent(frame)) return Pending;
         // Sample short-lived pickups even during movement and skill cooldowns.
-        if (_pressedAt != 0) ReadReward(snap.Reward, run);
+        if (!_useLoot && _pressedAt != 0) ReadReward(snap.Reward, run);
         if (settling)
         {
             WatchPrompt(frame, scene, snap.InteractPromptVisible);
@@ -268,11 +277,13 @@ public sealed partial class DirectChests : IActivity
         cone = ArrivalCone(frame, scene, cone);
         double? facing = _course.Observe(cone, null, UseAxes && !_ground ? null : scene.HeadingDeg,
             frame.CapturedMs, scene.Flying);
-        if (facing == null && (scene.CameraDeg ?? game.FarmCamera(frame, scene, _position, run.Live.Confidence)) is { } angle)
+        if (facing == null && (scene.CameraDeg ?? game.FarmCamera(frame, scene, _position, run.Live.Confidence) ??
+            HeldDropView(frame, scene)) is { } angle)
         {
             _course.Seed(angle, frame.CapturedMs);
             facing = angle;
         }
+        _dropView = null;
         if (!game.IsCurrent(frame)) return Pending;
         if (facing != null) _cameraLostAt = null;
         else if (_cameraLostAt == null)
@@ -347,11 +358,12 @@ public sealed partial class DirectChests : IActivity
     private HandoffStepResult Approach(Scene scene, RunContext run)
     {
         if (tour.Routine?.DirectDescent == true && !_ground && scene.Flying && !scene.InCombat &&
-            !_fighting && !_interacting && !ChestRequest.ClearOfLid(_distance, false))
+            !_fighting && !_interacting && !ChestRequest.ClearOfLid(_distance, _offsetDistance.HasValue))
         {
             if (scene.CameraDeg is not double view) return WaitForCamera(scene, run);
             return OffsetFromLid(run, view, false) ? Pending : Review(run, "direct_over_lid");
         }
+        _offsetDistance = null;
         if (_seekLanding && !_ground)
         {
             var support = tour.DropSupport(stops[_index], _position);
@@ -572,9 +584,13 @@ public sealed partial class DirectChests : IActivity
                 case "descend" when !_ground && !_otherRows:
                     if (DescendMounted(scene, run) is { } descent) return descent;
                     break;
-                case "scan" when _fan < 3 && camera != null:
+                case "scan" when _fan < 3 && (camera != null || axes && !scene.InCombat):
                     _fan++;
                     run.Log.Add("dailyChests.interact", $"direct id={_spec.ChestId} fan={_fan} other={_otherRows} dist={_distance:F2}");
+                    // A missing cone cannot exhaust an unvisited fan. Turn the
+                    // view by the relative sweep only, then check the next HUD.
+                    if (camera == null)
+                        return Aim(run, scene, request.FanOffset(_fan) - request.FanOffset(_fan - 1));
                     _ready = run.NowMs + 100;
                     return Pending;
                 case "land" when !mountedOnly:

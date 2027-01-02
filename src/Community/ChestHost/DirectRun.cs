@@ -46,6 +46,7 @@ public sealed partial class DirectChests
     public void Resume(long releasedAt)
     {
         _inbound = null;
+        _dropView = null;
         if (_travel == null || _onSite) { Reset(releasedAt); return; }
         if (FinalDrop is { } drop)
         {
@@ -62,6 +63,7 @@ public sealed partial class DirectChests
     private void Depart(RunContext run, ChestStop stop)
     {
         _inbound = null;
+        _dropView = null;
         game.Spatial.Attach(null);
         _wp = _walkIndex = _walkDrops = 0;
         _walkReady = 0;
@@ -72,6 +74,7 @@ public sealed partial class DirectChests
                 tour.DepartureExit(stops[_index - 1], from, _knownZ, _airborne, _shiftMoved)) : stop.Rescue;
         if (!_leg.Connected) _hint = null;
         var first = _leg.Route.Points[0];
+        bool local = _leg.Connected && _hint.HasValue && first.Teleport == null && stop.Walk == null;
         _deadline = run.NowMs + 150000;
         if (stop.Walk == null)
         {
@@ -84,7 +87,8 @@ public sealed partial class DirectChests
             _travel = RouteMovement.Depart(game, atlas, _leg.Route, _leg.Origin, align
                 ? (index, here) => index == approach && ChestRequest.InboundBrake(points[index - 1].Position,
                     points[index].Position, here, points[index].Radius, atlas.UnitsPerMeter, lead) : null,
-                verifyDepartureHeight: _leg.Connected && _airborne && _verifyDeparture);
+                verifyDepartureHeight: _leg.Connected && _airborne && _verifyDeparture,
+                preferLocalDeparture: local);
         }
         else
         {
@@ -93,7 +97,7 @@ public sealed partial class DirectChests
         }
         run.Stage(run.Live with { ActiveLine = stop.Id, Status = "dailyChests.transit", GoalIndex = _index,
             Target = first.Position, Pose = _hint, Prediction = null, Rejoin = null },
-            $"direct id={stop.Id} link={_leg.Connected} retry={_retry} from={first.Position} via={_leg.Route.Points.Length}");
+            $"direct id={stop.Id} link={_leg.Connected} retry={_retry} from={first.Position} via={_leg.Route.Points.Length} approach={_leg.ApproachFrom ?? "auto"} positioning={(local ? "mini" : "map")}");
     }
 
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
@@ -141,7 +145,7 @@ public sealed partial class DirectChests
                 ObserveInbound(frame, run.Live);
             if (arrival == Arrival.Approaching)
             {
-                if (FinalDrop is { } descent) CheckDropDrift(frame, run, descent);
+                if (!_partialDrop && FinalDrop is { } descent) CheckDropDrift(frame, run, descent);
                 return StepResult.Continue;
             }
             if (arrival == Arrival.Review) return StepResult.Review;
@@ -154,6 +158,13 @@ public sealed partial class DirectChests
             }
             _hint = run.Live.Pose;
             _assigned = false;
+            if (_partialDrop && FinalDrop is { } stage)
+            {
+                // This stop is still above the lid. Keep the waypoint and all
+                // correction counts until precise XY authorizes the actual drop.
+                RecheckDrop(stage, run.NowMs);
+                return StepResult.Continue;
+            }
             if (++_wp < points.Length)
             {
                 if (FinalDrop != null)
@@ -239,7 +250,11 @@ public sealed partial class DirectChests
     private StepResult Blocked(RunContext run, string reason)
     {
         run.Release();
-        if (_leg.Route.Points[0].Teleport is { } pad)
+        // A precise fix at the final drop proves the teleport departure worked.
+        // Failure to step off the lid must not blacklist a shared starting pad.
+        if (FinalDrop != null && reason is "direct_drop_alignment" or "direct_camera_lost")
+            _failedPad = null;
+        else if (_leg.Route.Points[0].Teleport is { } pad)
         {
             // A failed departure says nothing about the chest. Never advance through
             // the remaining list by repeatedly teleporting to the same broken start.
@@ -282,7 +297,11 @@ public sealed partial class DirectChests
         var stop = stops[_index];
         // One durable point at a time. No frame or run context crosses into the writer.
         // A stop must still persist an already confirmed reward.
-        _record = Task.Run(() => tour.Record(stop, outcome));
+        var loot = _onSite && _useLoot && _firstPress > 0 ? _loot : null;
+        var materials = loot?.Items.Where(x => x.Kind != LootKind.Currency).ToArray();
+        if (loot != null)
+            run.Log.Add("dailyChests.interact", $"direct id={stop.Id} lootMs={run.NowMs - _firstPress} samples={loot.Samples} bursts={loot.Bursts} ocr={loot.Reads} limit={loot.Limit} totalOcrMs={loot.TotalReadMs} maxOcrMs={loot.MaxReadMs} items={loot.Items.Count} yuni={outcome.Reward?.YuniAmount}");
+        _record = Task.Run(() => tour.Record(stop, outcome, materials));
         run.Stage(outcome.IsCollected ? "dailyChests.result" : "dailyChests.review",
             $"direct id={stop.Id} status={outcome.Status} reason={outcome.Reason}");
         bridge.SetHandoffActive(false);
