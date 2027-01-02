@@ -121,7 +121,7 @@ test('duel import rejects invalid targets, conflicting options and non-map claim
   const item = row('duel')
   const [one] = compile(plan(item), [], '').jobs
   assert.deepEqual(parseQueue(JSON.stringify([{ ...one, loop: false, intervalSec: 0 }])), { jobs: [one], issue: '' })
-  for (const change of [{ category: 'other' }, { rounds: 2 }, { resume: true }, { routeId: 'path' }, { intervalSec: 60 },
+  for (const change of [{ category: 'other' }, { category: 'observe' }, { rounds: 2 }, { resume: true }, { routeId: 'path' }, { intervalSec: 60 },
     { quantity: 0 }, { quantity: 100 }, { quantity: 2.5 }, { duel: { ...item.duel, claim: true } },
     { duel: { ...item.duel, fill: 'false' } }, { category: 'map', duel: { ...item.duel, lossLimit: 10 } }]) {
     const job = { ...one, ...change }

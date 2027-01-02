@@ -3,13 +3,18 @@ using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
-public sealed record DuelBattle(int Active, int Energy, Pixel? Card, Pixel Target, int WeakSlot, Pixel? ReplaceAt, bool Placing,
+public sealed partial record DuelBattle(int Active, int Energy, Pixel? Card, Pixel Target, int WeakSlot, Pixel? ReplaceAt, bool Placing,
     bool ShouldReplace = false)
 {
     public int HandCount { get; init; }
     public bool Advantage { get; init; }
     public bool ReplacementOpen { get; init; }
     public string? CardRule { get; init; }
+    public int BarCount { get; init; }
+    public int ReserveActive { get; init; } = -1;
+    public int RingCount { get; init; }
+    public int MinHealthPercent { get; init; } = -1;
+    public int ScoreDelta { get; init; }
 
     // The score is pinned to the top, the meter to the middle and the cards to the bottom.
     // Keep the measured interface scale independent of the size of the play field.
@@ -213,39 +218,25 @@ public sealed record DuelBattle(int Active, int Energy, Pixel? Card, Pixel Targe
         bool placing = words.Any(w => matches("duelPlacing", w.Text));
         int count = layout.Offsets.Length;
         int lead = layout.Field.ScoreLead();
-        var (active, weakSlot, minimum) = FieldSlots(layout.Field);
-        int reserve = FirstReserve(layout.Field);
-        // On wider HUDs the team strip can follow the left edge instead of the timer.
-        if (reserve < 0 && frame.Content.Width > 1280 * hud.Scale + 1)
-        {
-            int origin = frame.Content.X + (int)Math.Round(640 * hud.Scale);
-            var left = new Hud(frame, hud.Scale, origin, frame.Content.Y);
-            var edge = FieldSlots(left);
-            reserve = FirstReserve(left);
-            if (reserve >= 0 || edge.Active > active) (active, weakSlot, minimum) = edge;
-        }
-        // A unique reserve diamond settles the count, never the identity of a weak unit.
-        if (reserve >= 0 && reserve != active) (active, weakSlot, minimum) = (reserve, 0, int.MaxValue);
-        // The eight-card lineup cannot have two on the field and seven still in hand.
-        if (active + count > 8) (active, weakSlot, minimum) = (-1, 0, int.MaxValue);
+        var (field, reserve) = TeamStrip(frame, layout.Field, count);
+        var (lastSlot, bars, weakSlot, minimum) = FieldSlots(field);
+        int active = DuelField.Count(count, reserve, lastSlot);
+        if (active != bars || lastSlot != bars) weakSlot = 0;
         using var image = reader == null ? null : frame.View();
         int energy = layout.HasMeter ? EnergyCount(layout.Meter, image, reader, token) : -1;
-        bool weak = active == 3 && Vulnerable(lead, minimum, 52);
-        if (placing || energy <= 0 || active == 3 && !weak || count == 0)
-            return new(active, energy, null, default, weakSlot, null, placing) { HandCount = count, Advantage = lead > 0 };
-
-        var choice = Hand(hud, layout.Offsets, words, matches, image, reader, token);
+        bool weak = active == 3 && weakSlot > 0 && DuelField.Vulnerable(lead, minimum, 52);
+        bool choose = !placing && energy > 0 && count > 0 && (active is >= 0 and < 3 || count >= 6 || weak);
+        var choice = choose ? Hand(hud, layout.Offsets, words, matches, image, reader, token) : default;
         var target = choice.Ranged ? layout.Meter.Point(453, 456) : layout.Meter.Point(549, 382);
-        return new(active, energy, choice.Card, target, weakSlot, null, false, weak && choice.Card != null)
-            { HandCount = count, Advantage = lead > 0, CardRule = choice.Rule };
+        return new(active, energy, choice.Card, choose ? target : default, weakSlot, null, placing, weak && choice.Card != null)
+        {
+            HandCount = count, Advantage = lead > 0, ScoreDelta = lead, CardRule = choice.Rule,
+            VisibleCards = choose ? choice.Visible : null, BarCount = bars, ReserveActive = reserve,
+            MinHealthPercent = bars > 0 ? (int)Math.Round(minimum * 100d / 52) : -1
+        };
     }
 
-    // Protect a lead. Behind, substitute at 40% HP. At parity or without a readable
-    // scoreboard, wait for 25%. Both the team strip and portrait ring use this rule.
-    private static bool Vulnerable(int lead, int filled, int total) =>
-        lead <= 0 && filled > 0 && filled <= total * (lead < 0 ? .40 : .25);
-
-    private static (int Active, int WeakSlot, int Minimum) FieldSlots(Hud hud)
+    private static (int LastSlot, int Count, int WeakSlot, int Minimum) FieldSlots(Hud hud)
     {
         int active = 0, observed = 0, weakSlot = 0, minimum = int.MaxValue;
         for (int slot = 1; slot <= 3; slot++)
@@ -257,24 +248,38 @@ public sealed record DuelBattle(int Active, int Energy, Pixel? Card, Pixel Targe
             if (health < minimum) (weakSlot, minimum) = (slot, health);
         }
 
-        // A later portrait proves occupancy across a gap, but not which slot is weakest.
-        if (observed < active) return (active, 0, int.MaxValue);
-        return (active == 0 ? -1 : active, weakSlot, minimum);
+        return (active == 0 ? -1 : active, observed, weakSlot, minimum);
     }
 
-    private static int FirstReserve(Hud hud)
+    // A single bright patch on a portrait can resemble the first diamond. Compare
+    // the whole row on both desktop anchors, using the number of visible cards.
+    private static (Hud Field, int Active) TeamStrip(Frame frame, Hud field, int hand)
     {
-        int count = -1;
-        for (int active = 0; active <= 3; active++)
+        Hud best = field;
+        int active = -1, matched = 0;
+        Check(field);
+        if (frame.Content.Width > 1280 * field.Scale + 1)
         {
-            if (!ReserveDiamond(hud, 228 + (int)Math.Round(66.5 * active))) continue;
-            if (count >= 0) return -1;
-            count = active;
+            int origin = frame.Content.X + (int)Math.Round(640 * field.Scale);
+            Check(new Hud(frame, field.Scale, origin, frame.Content.Y));
         }
-        return count;
+        return (best, active);
+
+        void Check(Hud hud)
+        {
+            for (int occupied = 0; occupied <= 3; occupied++)
+            {
+                int hits = 0;
+                for (int i = 0; i < hand; i++)
+                    if (ReserveDiamond(hud, 228 + 66.5 * occupied + 29.5 * i)) hits++;
+                if (hits <= hand / 2 || hits < matched) continue;
+                if (hits == matched && active != occupied) active = -1;
+                else (best, active, matched) = (hud, occupied, hits);
+            }
+        }
     }
 
-    private static bool ReserveDiamond(Hud hud, int center)
+    private static bool ReserveDiamond(Hud hud, double center)
     {
         int white = 0, blue = 0;
         for (int y = 70; y <= 72; y++)
@@ -384,9 +389,13 @@ public sealed record DuelBattle(int Active, int Energy, Pixel? Card, Pixel Targe
             if (health < lowest) (slot, lowest) = (i, health);
         }
         if (visible < 2) return null;
-        if (visible != 3 || !Vulnerable(lead, lowest, 36)) slot = 0;
+        if (visible != 3 || !DuelField.Vulnerable(lead, lowest, 36)) slot = 0;
         Pixel? point = slot > 0 ? hand.Point(PortraitX(slot), 561) : null;
-        return new(3, 0, null, default, slot, point, false) { ReplacementOpen = true, Advantage = lead > 0 };
+        return new(3, 0, null, default, slot, point, false)
+        {
+            ReplacementOpen = true, Advantage = lead > 0, ScoreDelta = lead, RingCount = visible,
+            MinHealthPercent = (int)Math.Round(lowest * 100d / 36)
+        };
     }
 
     private static int Ring(Hud hud, int slot)
@@ -400,195 +409,5 @@ public sealed record DuelBattle(int Active, int Energy, Pixel? Card, Pixel Targe
             else if (r is > 12 and < 100 && Math.Abs(r - g) < 20 && Math.Abs(r - b) < 25) track++;
         }
         return arcs + track >= 30 ? arcs : 0;
-    }
-
-    // Keep the trailing numeric group when OCR joins the card label and level.
-    internal static int CardLevel(string text)
-    {
-        int end = text.Length;
-        while (end > 0 && !char.IsAsciiDigit(text[end - 1])) end--;
-        int start = end;
-        while (start > 0 && char.IsAsciiDigit(text[start - 1])) start--;
-        return int.TryParse(text.AsSpan(start, end - start), out int level) && level is >= 1 and <= 100 ? level : 0;
-    }
-
-    // Re-rank the cards actually visible at each step. A missing opener must not
-    // block a short deck, and a failed deployment must not advance the order.
-    private static (int Rank, string? Rule) Opener(TextHit? name, Func<string, string, bool> matches)
-    {
-        if (name == null || name.Score < .5) return default;
-        if (matches("duelMantis", name.Text)) return (3, "duelMantis");
-        if (matches("duelWolf", name.Text)) return (2, "duelWolf");
-        if (matches("duelDoll", name.Text)) return (1, "duelDoll");
-        return default;
-    }
-
-    internal static (bool Selected, Pixel? Card) FirstPick(Frame frame, IReadOnlyList<TextHit> words, Func<string, string, bool> matches,
-        LineReader? reader, CancellationToken token)
-    {
-        var hud = new Hud(frame, frame.Content.Height / 720d, frame.Content.Center.X, frame.Content.Y);
-        using var image = reader == null ? null : frame.View();
-        (int Priority, int Level, int Role) best = default;
-        int bestIndex = -1, selected = -1;
-        for (int i = 0; i < 8; i++)
-        {
-            double center = 266 + 106.5 * i;
-            int level = 0, role = 0;
-            int priority = 0;
-            foreach (var word in words)
-            {
-                var (x, y) = hud.Position(word);
-                if (Math.Abs(x - center) > 45) continue;
-                if (y is >= 577 and < 592) priority = Math.Max(priority, Opener(word, matches).Rank);
-                if (y is >= 606 and <= 618) level = Math.Max(level, LabelLevel(word, matches));
-                if (y is >= 592 and <= 605)
-                {
-                    int rank = matches("duelMelee", word.Text) ? 3 : matches("duelTank", word.Text) ? 2 :
-                        matches("duelRanged", word.Text) ? 1 : 0;
-                    role = Math.Max(role, rank);
-                }
-            }
-            if (priority == 0 && image != null)
-            {
-                var name = ReadLine(image, hud.Region(center - 41, 578, 82, 16), reader!, token);
-                priority = Opener(name, matches).Rank;
-            }
-            if (priority == 0 && level == 0 && image != null)
-            {
-                var label = hud.Region(center - 15, 606, 30, 12);
-                level = ReadFirstLevel(label);
-                if (level == 0) level = ReadFirstLevel(hud.Region(center - 17, 604, 29, 14));
-            }
-
-            // Require a single bright, downward selection marker above the cards.
-            int marker = hud.Color(center, 464).G;
-            if (marker > hud.Color(center, 455).G + 24 && marker > hud.Color(center, 470).G + 20)
-            {
-                if (selected >= 0) return default;
-                selected = i;
-            }
-            if (priority == 0 && level == 0) continue;
-            var score = (priority, level, role);
-            if (score.CompareTo(best) > 0) (best, bestIndex) = (score, i);
-        }
-        if (selected < 0) return default;
-        // The selected card is also shown at double size on the left. Its name
-        // can still be legible when the small line under the selection arrow is lost.
-        if (selected != bestIndex)
-        {
-            var preview = hud.Region(296, 344, 140, 24);
-            int rank = words.Where(word => preview.Contains(word.Bounds.Center))
-                .Select(word => Opener(word, matches).Rank).DefaultIfEmpty().Max();
-            if (rank == 0 && image != null) rank = Opener(ReadLine(image, preview, reader!, token), matches).Rank;
-            if (rank > 0 && rank >= best.Priority) return (true, null);
-        }
-        if (bestIndex < 0) return default;
-        return selected == bestIndex ? (true, null) : (false, hud.Point(266 + 106.5 * bestIndex, 550));
-
-        int ReadFirstLevel(PixelRect area) => ReadLine(image!, area, reader!, token) is { } line ? LabelLevel(line, matches) : 0;
-    }
-
-    internal static int LabelLevel(TextHit line, Func<string, string, bool> matches)
-    {
-        if (line.Score < .8) return 0;
-        var text = TextMatch.Compact(line.Text);
-        int digits = text.Length;
-        while (digits > 0 && char.IsAsciiDigit(text[digits - 1])) digits--;
-        return matches("duelLevelPrefix", text[..digits]) &&
-            int.TryParse(text.AsSpan(digits), out int level) && level is >= 1 and <= 100 ? level : 0;
-    }
-
-    private static TextHit? ReadLine(Mat image, PixelRect area, LineReader reader, CancellationToken token) =>
-        area.Width > 0 && area.Height > 0 && reader.Read(image, area, token, singleLine: true) is [var line] ? line : null;
-
-    // Names and levels tilt with the card. Rectify only the unreadable line,
-    // preserving native resolution rather than scaling down the whole fan.
-    private static TextHit? ReadTilted(Mat image, Hud hud, int offset, double x, double y, int w, int h,
-        LineReader reader, CancellationToken token)
-    {
-        var center = hud.Point(x, y);
-        int width = (int)Math.Round(w * hud.Scale), height = (int)Math.Round(h * hud.Scale);
-        if (width < 1 || height < 1) return null;
-        using var rotation = Cv2.GetRotationMatrix2D(new(center.X, center.Y), offset * 2.75, 1);
-        rotation.Set(0, 2, rotation.At<double>(0, 2) + width / 2 - center.X);
-        rotation.Set(1, 2, rotation.At<double>(1, 2) + height / 2 - center.Y);
-        using var label = new Mat();
-        Cv2.WarpAffine(image, label, rotation, new(width, height), InterpolationFlags.Linear);
-        return ReadLine(label, new(0, 0, width, height), reader, token);
-    }
-
-    private static (Pixel? Card, bool Ranged, string? Rule) Hand(Hud hud, int[] offsets, IReadOnlyList<TextHit> words,
-        Func<string, string, bool> matches, Mat? image, LineReader? reader, CancellationToken token)
-    {
-        (int Priority, int Level, bool Recommended) best = default;
-        (Pixel? Card, bool Ranged, string? Rule) choice = default;
-        foreach (int offset in offsets)
-        {
-            double markerY = MarkerY(offset);
-            double levelX = 638.5 + 48.4 * offset, levelY = 671.2 + 1.17 * offset * offset - .32 * offset;
-            double angle = offset * 2.75 * Math.PI / 180;
-            double nameX = levelX + 27 * Math.Sin(angle), nameY = levelY - 27 * Math.Cos(angle);
-            (int Rank, string? Rule) opener = default;
-            int level = 0;
-            bool recommended = false, ranged = false;
-            foreach (var word in words)
-            {
-                var (x, y) = hud.Position(word);
-                if (opener.Rank == 0 && Math.Abs(x - nameX) < 46 && Math.Abs(y - nameY) < 11)
-                    opener = Opener(word, matches);
-                if (Math.Abs(y - levelY) < 11 && Math.Abs(x - levelX) < 38)
-                    level = Math.Max(level, CardLevel(word.Text));
-                if (Math.Abs(x - levelX) < 48 && y > levelY - 32 && y < levelY)
-                    ranged |= matches("duelRanged", word.Text) || matches("duelSupport", word.Text);
-                if (Math.Abs(x - 640 - 57 * offset) < 42 && y > markerY - 75 && y < markerY)
-                    recommended |= matches("duelRecommend", word.Text);
-            }
-            if (image != null && opener.Rank == 0)
-            {
-                var name = ReadTilted(image, hud, offset, nameX, nameY, 86, 17, reader!, token);
-                opener = Opener(name, matches);
-                if (opener.Rank == 0 && best.Priority == 0 && level == 0 &&
-                    ReadTilted(image, hud, offset, levelX, levelY, 30, 12, reader!, token) is { } label)
-                    level = CardLevel(label.Text);
-            }
-            recommended |= RecommendationBadge(hud, offset);
-            var score = (opener.Rank, level, recommended);
-            if (choice.Card != null && score.CompareTo(best) <= 0) continue;
-            best = score;
-            bool backRow = opener.Rule == "duelDoll" || opener.Rule == null && (ranged || BackRowIcon(hud, levelX, levelY, offset));
-            choice = (hud.Point(640 + 52 * offset, levelY - 71), backRow, opener.Rule);
-        }
-        return choice;
-    }
-
-    // The raised white badge and orange thumb remain visible if OCR drops the caption.
-    private static bool RecommendationBadge(Hud hud, int offset)
-    {
-        int white = 0, orange = 0;
-        for (int dx = -40; dx <= 40; dx += 2)
-        for (int dy = -8; dy <= 8; dy += 2)
-        {
-            var (r, g, b) = hud.Color(640 + 57 * offset + dx, 491 + 1.42 * offset * offset + dy);
-            if (r > 220 && g > 220 && b > 220) white++;
-            if (r > 200 && g is > 95 and < 192 && b < 100) orange++;
-        }
-        return white >= 180 && orange >= 30;
-    }
-
-    private static bool BackRowIcon(Hud hud, double x, double y, int offset)
-    {
-        // The role badge survives even when the small, rotated label is unreadable.
-        // Bow = orange, healer = green, support = purple.
-        double angle = offset * 2.75 * Math.PI / 180;
-        int hits = 0;
-        for (int dx = -32; dx <= -26; dx++)
-        for (int dy = -16; dy <= -11; dy++)
-        {
-            var (r, g, b) = hud.Color(x + dx * Math.Cos(angle) - dy * Math.Sin(angle),
-                y + dx * Math.Sin(angle) + dy * Math.Cos(angle));
-            if (r > 124 && r - g > 32 && g - b > 17 || g > 96 && g - r > 25 && g - b > 25 ||
-                b > 100 && b - g > 16 && r - g > 5) hits++;
-        }
-        return hits >= 5;
     }
 }

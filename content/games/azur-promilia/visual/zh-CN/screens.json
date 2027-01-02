@@ -154,7 +154,7 @@
     "duelFirst": {"area":"duelFirst","positive":["选择首发"]},
     "duelLevelPrefix": {"positive":["Lv","Lv."],"exact":true},
     "duelReplace": {"positive":["奇波的图标","替换奇波","更换奇波","取消替换","当前部署奇波已满","替换对应奇波"]},
-    "duelMantis": {"area":"duelHand","positive":["电锯螳","电锯蟷","电锯"]},
+    "duelMantis": {"area":"duelHand","positive":["电锯螳","电锯蟷","电艍螳","电锯"]},
     "duelWolf": {"area":"duelHand","positive":["狼神降临","乌尔狼神","乌尓狼神","狼神"]},
     "duelDoll": {"area":"duelHand","positive":["电灵偶"]},
     "duelPlacing": {"positive":["取消召唤","取消部署"]},

@@ -61,6 +61,9 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     public CommunityBinding? Community { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsDuelObservation => Plugin == "duel" && Category == "observe";
+
+    [System.Text.Json.Serialization.JsonIgnore]
     public JobPlan? Plan { get; init; }
 
     // Keep route failures on this step through workflow binding and retries, not on a shared route ID.

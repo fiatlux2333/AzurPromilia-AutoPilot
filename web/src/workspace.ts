@@ -374,7 +374,7 @@ export function useWorkspaceState() {
       receive(await request('start', Array.isArray(jobs) ? { jobs, workflow } : { communityTask: jobs.communityTask }))
       // A run is followed on the page of its task: the map for a patrol, the farm page, the page of the farm batch.
       if (!Array.isArray(jobs)) go(jobs.kind === 'patrol' ? 'map' : 'tools')
-      else if (!workflow) go(jobs[0]?.plugin === 'egg' ? 'egg' : jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
+      else if (!workflow) go(jobs[0]?.plugin === 'duel' ? 'tools' : jobs[0]?.plugin === 'egg' ? 'egg' : jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
     } catch (error) {
       resources.handleStartError(error)
     } finally {

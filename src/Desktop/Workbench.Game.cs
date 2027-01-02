@@ -7,6 +7,16 @@ namespace Apap.Desktop;
 
 internal sealed partial class Workbench
 {
+    private static Settings ReadSettings(Settings candidate)
+    {
+        var normalized = candidate.Normalize();
+        GameDevice.CheckBindings(normalized.Device.StopKey, normalized.Bindings
+            .Where(pair => !(pair.Key is "attack" or "counter" && pair.Value is "LButton" or "RButton"))
+            .Select(pair => pair.Value)
+            .Concat(normalized.SwitchParty ? normalized.PartyKeys.Split(',') : Array.Empty<string>()));
+        return normalized;
+    }
+
     private void ValidateGamePaths(Settings settings)
     {
         if (!_child && settings.Cloud?.Enabled == true) return;

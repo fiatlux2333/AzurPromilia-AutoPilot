@@ -90,6 +90,7 @@
 .tool-card details { padding: 9px 11px; }
 .tool-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tool-actions .button { padding-inline: 6px; gap: 4px; height: 37px; }
+.duel-observe .button { width: 100%; }
 .tool-progress { display: flex; gap: 14px; align-items: center; padding: 12px 16px; }
 .tool-progress .run-progress { flex: 1; min-width: 0; }
 @container (max-width: 1239px) {

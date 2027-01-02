@@ -9,6 +9,9 @@ public sealed partial record Scene
     public DuelBattle? Battle { get; init; }
     public DuelRegion? DuelMap { get; init; }
     public string? DuelOpponentName { get; init; }
+    public string? DuelFirstRule { get; init; }
+    public int DuelFirstSlot { get; init; }
+    public DuelCards DuelFirstVisible { get; init; }
 }
 
 internal sealed partial class ScreenAnalysis
@@ -73,7 +76,10 @@ internal sealed partial class ScreenAnalysis
             if (pick.Selected) Hit("duelFirst", first);
             if (pick.Card is { } card)
                 hits["duelFirstCard"] = new(card.X, card.Y, 1, 1);
-            return Scene("ap.duelFirst");
+            return Scene("ap.duelFirst") with
+            {
+                DuelFirstRule = pick.Rule, DuelFirstSlot = pick.Slot, DuelFirstVisible = pick.Visible
+            };
         }
 
         var defeat = Find("duelRematchLoss");

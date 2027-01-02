@@ -377,6 +377,14 @@ public sealed partial class GameSession : IDisposable
         return IsCurrent(frame) && scene is { Page: "ap.world", Overlay: null, MiniMap: not null } ? scene : null;
     }
 
+    // Inspect the same target without entering session recovery, navigation or popup handling.
+    public async ValueTask<Scene?> ReadDuelAsync(Frame frame, CancellationToken token)
+    {
+        if (!IsCurrent(frame)) return null;
+        var scene = await _vision.ObserveAsync(frame, null, "ap.duel", token).ConfigureAwait(false);
+        return IsCurrent(frame) ? scene : null;
+    }
+
     public bool MillReady(Frame frame) => IsCurrent(frame) && _vision.MillReady(frame);
 
     private bool ReadyFrame(Frame? frame, RunContext run, bool keyboard, bool drag = false)

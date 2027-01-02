@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown, BookMarked, ChevronRight, ListOrdered, Play, Plus, RotateCcw } from 'lucide-react'
-import { desktop, useSnapshot, useTaskActive } from './bridge'
+import { ArrowDown, ArrowUp, ArrowUpDown, BookMarked, ChevronRight, Eye, ListOrdered, Play, Plus, RotateCcw } from 'lucide-react'
+import { desktop, useActive, useSnapshot, useTaskActive } from './bridge'
 import { Progress, StateTag } from './Jobs'
 import { icons, Settings } from './WorkflowRows'
 import { compile, copy, insert, row, switchWorldMap, utilityKinds, valid, type Row } from './workflowPlan'
@@ -66,6 +66,16 @@ function ToolOrder({ order, close, save }: {
   </div>
 }
 
+function ObserveDuel({ disabled, observe }: { disabled: boolean; observe: () => void }) {
+  const active = useActive()
+  return <div className="duel-observe">
+    <button className="button" disabled={!desktop || active || disabled} onClick={observe} aria-describedby="duel-observe-hint">
+      <Eye size={15} />{t('duel.observe.start')}
+    </button>
+    <p id="duel-observe-hint">{t('duel.observe.hint')}</p>
+  </div>
+}
+
 function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
   const { go, start, storePlans, workflowLibrary, setPluginFocus } = useWorkspace()
   const { run, busy } = useAction()
@@ -119,12 +129,15 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
       <button className="button primary" disabled={!desktop || locked || busy} onClick={() => startOne(draft, 'normal')}
         aria-label={t('tools.runNamed', { name })}><Play size={14} fill="currentColor" />{t('tools.run')}</button>
     </div>
+    {kind === 'duel' && <ObserveDuel disabled={locked || busy} observe={() => void run(() => start([
+      { plugin: 'duel', category: 'observe', routeId: '', rounds: 1, resume: false, quantity: 1 },
+    ]))} />}
   </section>
 }
 
 function ToolProgress() {
   const data = useSnapshot()
-  if (!data || !(data.workflow ? data.workflow.plan.startsWith('tools.') : data.plugin === 'rewards')) return null
+  if (!data || !(data.workflow ? data.workflow.plan.startsWith('tools.') : data.plugin === 'rewards' || data.readOnly)) return null
   return <div className="panel tool-progress">
     <StateTag snapshot={data} />
     <Progress data={data} />
