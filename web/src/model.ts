@@ -86,6 +86,7 @@ export type PartySlots = { pull?: number; entry?: number; main?: number }
 export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision' | 'spatialVersion'> & {
   bossStart?: Waypoint
   farmStations?: boolean
+  hasRouteAxis?: boolean
   lineParty?: PartySlots
   source: 'local' | 'builtin' | 'workshop'
   pointCount: number
@@ -172,7 +173,9 @@ export type Settings = {
   partyKeys: string
   cloud?: CloudSettings | null
 }
+export type FarmAxis = Pick<NonNullable<Route['farmOptions']>, 'smart' | 'delay' | 'axis' | 'rotation'>
 export type FarmOverrides = Partial<Omit<NonNullable<Route['farmOptions']>, 'rounds'>> & {
+  bossAxis?: FarmAxis; preferRouteAxis?: boolean
   findAction?: 'off' | 'skip' | 'pause'
   fullSearch?: boolean; verifyTeam?: boolean; ignoreErrors?: boolean
   scan?: boolean; refreshSeconds?: number; bossVisit?: string; stationSeconds?: number

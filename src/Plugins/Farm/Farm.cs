@@ -124,7 +124,7 @@ public sealed class Farm : IActivity
         if (!_logged)
         {
             if (!_borrowed) _game.Farming.Start(run, _authored, _version);
-            run.Stage("farm.begin", $"{_route.Name} · smart={_job.FarmSettings?.Smart ?? _job.Smart} · soft={_job.Soft} · dwell={_job.Dwell} · collect={_job.Collect}");
+            run.Stage("farm.begin", $"{_route.Name} · smart={(_job.FarmSettings?.Smart != null ? _route.FarmOptions?.Smart : _job.Smart)} · soft={_job.Soft} · dwell={_job.Dwell} · collect={_job.Collect}");
             if (_job.DeathRetryCount > 0 && _route.HealingPin(null) == null) run.Stage("farm.noHealingPin");
             _logged = true;
         }

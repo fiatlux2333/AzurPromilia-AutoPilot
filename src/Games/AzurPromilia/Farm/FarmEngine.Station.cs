@@ -24,6 +24,11 @@ public sealed partial class FarmEngine
     private long _returnAfter, _lostStarAt, _relockBossAt;
     public (WorldPoint Hit, WorldPoint End)? BossFinish { get; private set; }
 
+    public void SelectShinyRoster(bool boss)
+    {
+        if ((boss ? _bossOutput : _normalOutput) is { } plan) _game.RecoveryRoster(plan);
+    }
+
     // The line has already reached this point with the patrol controller. No origin,
     // mount, travel or auto-advance state belongs to a borrowed station.
     public void BeginStation(RunContext run, int index, bool fight, PatrolRotation flight, WorldPoint? bossSite = null,
@@ -33,6 +38,7 @@ public sealed partial class FarmEngine
             throw new DataError("route.purpose");
         _index = index;
         _bossPoint = fight && _route.Points[index].Station?.Mode == "boss";
+        SelectShinyRoster(_bossPoint);
         _bossSite = _bossPoint ? bossSite : null;
         _challenges = _bossSite != null ? challenges : null;
         _probedMap = false;

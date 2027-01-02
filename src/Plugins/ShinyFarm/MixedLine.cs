@@ -186,6 +186,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             }
             if (now < _probeAt || _boss == null) return FarmStep.Running;
             _probeAt = now + (now < _bossDue - 2000 ? 650 : 300);
+            engine.SelectShinyRoster(true);
             int revivals = game.Revivals;
             var scene = await game.ObserveAsync(frame, run, cancel, checkParty: true).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
@@ -230,6 +231,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                     return FarmStep.Running;
                 }
                 run.Stage("farm.noRespawn", _boss.Label);
+                engine.SelectShinyRoster(false);
                 run.Update(run.Live with { WaitUntilMs = 0 });
                 _respawnView.Reset();
                 _bossDue = 0;

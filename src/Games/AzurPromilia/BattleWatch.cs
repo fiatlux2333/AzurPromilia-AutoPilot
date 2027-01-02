@@ -44,6 +44,7 @@ public sealed partial class GameSession
         (Route Line, int Index)? departure = null, KiboSite? challenge = null)
     {
         if (anchor.Station == null) throw new DataError("farm.badZone");
+        SelectBattlePlan(boss.HasValue);
         ReturningFromMob = false;
         BindChallenges(anchor, boss, challenge);
         if (!ReferenceEquals(_station, anchor) || _watchedBoss != boss || observeAfter != _observeBossAfter)
@@ -186,7 +187,6 @@ public sealed partial class GameSession
     private DiscoveryVision? _watch;
     private long _battleStart, _lastWatch = -1;
     private readonly BattleSequence _sequence = new();
-    private BattlePlan? _plan;
     private long _lastTarget, _nextBarAt, _lastDecision = -1, _probeAfter, _lookAt;
     private int _lookStep;
     private int _delay;
@@ -196,22 +196,6 @@ public sealed partial class GameSession
     public bool Patrolling { private get; set; }
     public bool SpecialSeen { get; private set; }
     public string? BattleError { get; private set; }
-
-    public void EnableBattleWatch(Job job, WorldPoint[] sites, Route route)
-    {
-        _sites = sites;
-        _battleFences = route.Fences;
-        // A mixed station borrows a one-point route without the departure pin.
-        // Its line has already configured both combat styles from the real route.
-        if (route.Purpose != RoutePurpose.Mixed) _retryAfter = route.HealingPin(null) == null ? -1 : job.DeathRetryCount;
-        _plan = new BattlePlan(job, route.V92Profile, route.Purpose == RoutePurpose.Mixed, route.FarmOptions?.Rotation);
-        RecoveryRoster(_plan);
-        _delay = _plan.Delay;
-        _ = FarmView;
-        if (FarmScan != null) return;
-        _watch = DiscoveryVision.Open(_modelRoot);
-        if (_watch == null) BattleError = "discovery.disabled";
-    }
 
     public void EndStation(bool returning = false)
     {
@@ -232,6 +216,7 @@ public sealed partial class GameSession
         StationCheck = null;
         _stationDeparture = null;
         _watchedBoss = null;
+        SelectBattlePlan(false);
         ClearBossEvidence();
     }
 
@@ -666,7 +651,7 @@ public sealed partial class GameSession
                 _farmView?.ResetRing();
                 Defense.Begin(_watchedBoss.HasValue ? _plan.Defense : RingAction.Off, run.NowMs);
             }
-            run.Log.Add("farm.enter", $"limit={fightLimit / 1000}s defense={_plan.Defense} output={_plan.OutputSummary}");
+            run.Log.Add("farm.enter", $"boss={_watchedBoss.HasValue} limit={fightLimit / 1000}s defense={_plan.Defense} output={_plan.OutputSummary}");
             _lookStep = 0;
             if (!opening) _sequence.Restart();
             if (_battleStart == 0) _battleStart = run.NowMs;

@@ -124,7 +124,8 @@ public sealed partial class FarmEngine : IDisposable
         // before it, learn into the same one, and the next launch starts from it.
         _calibration = game.Calibration;
         _route = route;
-        _outputPlan = BattlePlan.ShinyOutput(route);
+        _normalOutput = BattlePlan.ShinyOutput(route);
+        _bossOutput = route.BossAxis == null ? _normalOutput : BattlePlan.ShinyOutput(route, true);
         if (shared != null)
         {
             _position = shared;
