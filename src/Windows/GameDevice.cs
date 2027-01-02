@@ -143,6 +143,24 @@ public sealed partial class GameDevice : IGameDevice
     public Task WaitForReleaseAsync(CancellationToken token) => _input.WaitForReleaseAsync(token);
     public void Revoke(long runId) => _input.Revoke(runId);
     public void Send(long runId, InputAction action) => _input.Send(runId, action);
+    public async Task<bool> ManualTurn(long window, uint pid, int dx, int dy, long sampled, Guid lease, Func<bool> allowed)
+    {
+        // A release can overtake the RPC even when its epoch did not change.
+        if (lease == Guid.Empty) return false;
+        try
+        {
+            if (!EventWaitHandleAcl.TryOpenExisting(MousePolicy.TurnEvent(lease),
+                System.Security.AccessControl.EventWaitHandleRights.Synchronize, out var signal)) return false;
+            using (signal)
+            {
+                if (signal.WaitOne(0)) return false;
+                return await _input.ManualTurn(window, pid, dx, dy, sampled,
+                    () => allowed() && !signal.WaitOne(0)).ConfigureAwait(false);
+            }
+        }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
     public bool FocusWindow()
     {
         var options = _options;

@@ -7,6 +7,7 @@ internal static partial class Program
 {
     private static void CaptureRecoveryChecks()
     {
+        MousePolicyChecks.Run();
         Check(CaptureRecovery.DelayMs(0) == 15000 && CaptureRecovery.DelayMs(1) == 30000 &&
             CaptureRecovery.DelayMs(2) == 60000 && CaptureRecovery.DelayMs(30) == 120000, "bounded capture retry delay");
         Check(!CaptureRecovery.Fresh(10, 1800, 11, 1700, 1900), "late request cannot rewind sequence");

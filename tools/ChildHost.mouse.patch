@@ -1,0 +1,45 @@
+diff --git a/original/Host.csproj b/updated/Host.csproj
+index e7cd661..bf589f4 100644
+--- a/original/Host.csproj
++++ b/updated/Host.csproj
+@@ -4 +4 @@
+-    <Version>1.0.0-next.3</Version>
++    <Version>1.0.0-next.7</Version>
+diff --git a/original/README.md b/updated/README.md
+index b630f57..5aa046b 100644
+--- a/original/README.md
++++ b/updated/README.md
+@@ -8,0 +9,2 @@ APAP NEXT 贡献者于 2026-12-24 整理修改版：改用 .NET 10，移除未
++2027-01-02 的 next.7 由 APAP NEXT 贡献者基于 next.3 构建。连接前设置并核验 IgnoreServerGeneratedMouseMoves，避免远端程序把本机指针拉回游戏画面。旧控件不支持时仍可连接。
++
+diff --git a/original/RdpHostForm.cs b/updated/RdpHostForm.cs
+index 6983e01..3371c63 100644
+--- a/original/RdpHostForm.cs
++++ b/updated/RdpHostForm.cs
+@@ -168,0 +169,3 @@ internal sealed class RdpHostForm : Form
++        var ignore = IgnoreServerMouseMoves(ocx);
++        if (ignore.Enabled != 1)
++            Warning?.Invoke($"IgnoreServerGeneratedMouseMoves enabled={ignore.Enabled} hr=0x{ignore.Hr:X8}");
+@@ -195,0 +199,20 @@ internal sealed class RdpHostForm : Form
++    // This option must be set before Connect. A remote game recentering its
++    // cursor must not pull the local pointer back into the embedded control.
++    private static (int Enabled, int Hr) IgnoreServerMouseMoves(object ocx)
++    {
++        const string name = "IgnoreServerGeneratedMouseMoves";
++        try
++        {
++            var extended = (IRdpExtendedSettings)ocx;
++            object enabled = true;
++            extended.SetProperty(name, ref enabled);
++            extended.GetProperty(name, out object actual);
++            return (actual is true ? 1 : 0, 0);
++        }
++        catch (Exception ex) when (ex is not OutOfMemoryException)
++        {
++            // Older controls can lack this optional property.
++            return (-1, ex.HResult);
++        }
++    }
++
+@@ -445,0 +469 @@ internal sealed class RdpHostForm : Form
++        void GetProperty([MarshalAs(UnmanagedType.BStr)] string name, [Out] out object value);
