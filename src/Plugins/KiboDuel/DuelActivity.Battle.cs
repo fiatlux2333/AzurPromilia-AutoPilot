@@ -7,21 +7,26 @@ public sealed partial class DuelActivity
 {
     private DuelBattle? _deployment, _cancelled;
     private string? _firstCard;
+    private DuelCards _firstVisible;
+    private string _decision = "";
     private int _vacancy = -1;
     private long _vacancyFrame = -1;
-    private readonly List<string> _opening = [];
+    private readonly string[] _opening = ["unknown", "unknown", "unknown"];
+    private bool _spent, _added, _consumed;
+    private long _verifyUntil;
 
     private void ResetBattle()
     {
         _deployment = _cancelled = null;
         _firstCard = null;
-        _opening.Clear();
+        _firstVisible = DuelCards.None;
+        Array.Fill(_opening, "unknown");
         _vacancy = -1;
     }
 
     private static string BattleDetail(DuelBattle battle) =>
-        $"active={battle.Active} bars={battle.BarCount} reserve={battle.ReserveActive} energy={battle.Energy} " +
-        $"hand={battle.HandCount} lead={battle.ScoreDelta} rings={battle.RingCount} hp={battle.MinHealthPercent} " +
+        $"active={battle.Active} bars={battle.BarCount} reserve={battle.ReserveActive} energy={(battle.ReplacementOpen ? -1 : battle.Energy)} " +
+        $"hand={(battle.ReplacementOpen ? -1 : battle.HandCount)} lead={battle.ScoreDelta} rings={battle.RingCount} hp={battle.MinHealthPercent} " +
         $"weak={battle.WeakSlot} visible={(int?)battle.VisibleCards ?? -1}";
 
     private static string Intent(DuelBattle before) => before.ShouldReplace ? "replace" : "fill";
@@ -43,42 +48,62 @@ public sealed partial class DuelActivity
         var id = DuelBattle.CardIdentity(card);
         bool contradicted = id != DuelCards.None && (after.VisibleCards.GetValueOrDefault() & id) != 0;
         string inferred = id == DuelCards.None || contradicted ? "unknown" : card!;
-        if (_opening.Count < 3) _opening.Add(inferred);
+        // Preserve gaps when joining mid-match or when one deployment could not be verified.
+        if (after.HandCount is >= 5 and <= 7) _opening[7 - after.HandCount] = inferred;
         run.Stage("duel.entry", $"inferred={inferred} evidence={evidence} opening={string.Join(',', _opening)} {BattleDetail(after)}");
     }
 
-    private void CheckDeployment(RunContext run, DuelBattle after)
+    private void BeginDeployment(DuelBattle? battle)
+    {
+        _deployment = battle;
+        _spent = _added = _consumed = false;
+        _verifyUntil = 0;
+    }
+
+    private bool AwaitingDeployment(RunContext run, DuelBattle after)
     {
         if (_firstCard is { } first && after.HandCount > 0)
         {
+            var id = DuelBattle.CardIdentity(first);
+            var others = _firstVisible & ~id;
             if (after is { HandCount: 7, Active: 1 }) Entry(run, after, first, "first+field");
-            else if (after.Active < 1 && after.Card == null) return;
-            else _opening.Add("unknown");
+            else if (after is { HandCount: 7, Active: < 0, VisibleCards: { } remaining } &&
+                id != DuelCards.None && others != DuelCards.None && remaining == others)
+                Entry(run, after, first, "first+hand");
+            else if (after.Active < 1 && after.Card == null) return false;
+            else run.Stage("duel.entry", $"inferred=unknown evidence=firstIncomplete {BattleDetail(after)}");
             _firstCard = null;
         }
-        if (_deployment is not { } before) return;
+        if (_deployment is not { } before) return false;
         if (_lastAction.Status == "duel.keepLineup")
         {
             _deployment = null;
-            return;
+            return false;
         }
-        bool consumed = after.HandCount == before.HandCount - 1 && after.HandCount > 0;
-        bool spent = after.Energy >= 0 && after.Energy < before.Energy;
-        bool added = before.Active >= 0 && after.Active == before.Active + 1;
-        bool replaced = _lastAction.Status == "duel.replace" && after.Active == 3;
-        if (consumed || spent || added)
+        _consumed |= after.HandCount == before.HandCount - 1 && after.HandCount > 0;
+        _spent |= after.Energy >= 0 && after.Energy < before.Energy;
+        _added |= before.Active >= 0 && after.Active == before.Active + 1;
+        bool replaced = _lastAction.Status == "duel.replace";
+        bool changed = _consumed || _spent || _added;
+        if (changed || replaced)
         {
-            run.Stage("duel.fieldChanged", $"card={before.CardRule ?? "auto"} intent={Intent(before)} " +
-                $"consumed={consumed} spent={spent} added={added} {BattleDetail(after)}");
-            if (consumed && (added || spent))
-                Entry(run, after, before.CardRule, added ? "hand+field" : replaced ? "hand+energy+replace" : "hand+energy");
+            // Energy, the hand fan and portraits can settle on different frames.
+            long now = run.NowMs - run.InputWaitMs;
+            if (_verifyUntil == 0) _verifyUntil = now + 1500;
+            bool paired = _consumed && (_added || _spent) && after.HandCount == before.HandCount - 1;
+            if (!paired && now < _verifyUntil) return true;
+            if (changed) run.Stage("duel.fieldChanged", $"card={before.CardRule ?? "auto"} intent={Intent(before)} " +
+                $"consumed={_consumed} spent={_spent} added={_added} {BattleDetail(after)}");
+            if (paired) Entry(run, after, before.CardRule, _added ? "hand+field" : replaced ? "hand+energy+replace" : "hand+energy");
+            else if (replaced) _cancelled = before;
         }
         bool vacancy = after.Active is >= 0 and < 3 && (before.Active < 0 || after.Active < before.Active);
-        if (consumed || spent || added || after.Energy > before.Energy || vacancy)
+        if (changed || replaced || after.Energy > before.Energy || vacancy)
         {
             _deployment = null;
             _attempts = 0;
         }
+        return false;
     }
 
     private static string FieldDecision(DuelBattle battle, bool replace)
@@ -102,8 +127,6 @@ public sealed partial class DuelActivity
         return battle.ShouldReplace ? "duel.replace" : "duel.deploy";
     }
 
-    private string? _decision;
-
     private StepResult Battle(Scene scene, RunContext run, DuelBattle battle)
     {
         _decision = FieldDecision(battle, _options.Replace);
@@ -118,16 +141,12 @@ public sealed partial class DuelActivity
             string key = replace ? battle.WeakSlot.ToString() : game.Settings.Bindings["menu"];
             return Act(scene, run, new(InputKind.Tap, key, 80), replace ? "duel.replace" : "duel.keepLineup", 850);
         }
-        if (battle.Placing) return Wait(run, "duel.verifyDeploy");
-        CheckDeployment(run, battle);
+        if (battle.Placing || AwaitingDeployment(run, battle)) return Wait(run, "duel.verifyDeploy");
         if (battle.Active == 3 && _cancelled is { ShouldReplace: false }) _cancelled = null;
         if (battle.Active < 0 || battle.Active == 3 || battle.HandCount >= 6) _vacancy = -1;
-        if (_decision is "duel.deploy" or "duel.replace" && battle.Card is { } card)
-        {
-            if (!CanDeploy(scene.FrameId, battle)) return Wait(run, _decision);
+        if (_decision is "duel.deploy" or "duel.replace" && battle.Card is { } card && CanDeploy(scene.FrameId, battle))
             return Act(scene, run, new(InputKind.Drag, DurationMs: 320, From: card, To: battle.Target)
                 { DragStartHoldMs = 100, DragEndHoldMs = 100 }, "duel.deploy", 1000, battle.HandCount);
-        }
         if (run.Live.Status != _decision)
             run.Stage(run.Live with { Status = _decision }, BattleDetail(battle));
         return StepResult.Continue;
@@ -138,7 +157,7 @@ public sealed partial class DuelActivity
         // The open panel proved that a vacancy reading was wrong. A timer alone cannot
         // make the same reading actionable. Wait for a different field or weak unit.
         if (_cancelled is { } prior && prior.HandCount == battle.HandCount && prior.Active == battle.Active &&
-            (!battle.ShouldReplace || prior.WeakSlot == battle.WeakSlot && battle.MinHealthPercent > prior.MinHealthPercent - 10))
+            (!battle.ShouldReplace || prior.WeakSlot == battle.WeakSlot && battle.MinHealthPercent >= prior.MinHealthPercent))
         {
             _decision = "duel.keepField";
             return false;

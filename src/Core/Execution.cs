@@ -278,7 +278,7 @@ public sealed partial class Engine : IAsyncDisposable
                 live, job == null || !includeTrack ? [] : _run?.Track(out count, _run.Id == knownRun ? knownCount : -1) ?? [],
                 count, _flow, _startId, _pageAfterMs)
                 { MapId = _run?.MapId ?? "", ActivityStatus = activityStatus, GameLocale = _gameLocale,
-                    StoppedFlow = _stoppedFlow, ReadOnly = job?.IsDuelObservation == true };
+                    StoppedFlow = _stoppedFlow, ReadOnly = job?.ReadOnly == true };
         }
     }
 
@@ -497,7 +497,7 @@ public sealed partial class Engine : IAsyncDisposable
                             {
                                 Plugin = job.Plugin, MapId = job.Plan?.MapId ?? "", WasPaused = _state == RunState.Paused,
                                 LastInBatch = round == leader.Rounds && index == pending[^1],
-                                ReadOnly = job.IsDuelObservation, PrepareDevice = job.IsDuelObservation ? null : _prepareDevice,
+                                ReadOnly = job.ReadOnly, PrepareDevice = job.ReadOnly ? null : _prepareDevice,
                                 AttemptDetail = $"route={job.RouteId} round={round} retry={retry}" +
                                     (job.SourcePack is { } pack ? $" pack={pack.Id} version={pack.Version}" : "") +
                                     (job.Community is { } c ? $" community={c.Source}/{c.Id} version={c.Version} plan={c.Plan}" : "")

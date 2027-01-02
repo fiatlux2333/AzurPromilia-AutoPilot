@@ -483,7 +483,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         if (job == null || job.Rounds is < 0 or > 999 || job.IntervalSec is < 0 or > 86400 ||
             job.Rounds == 0 && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
-        if (job.IsDuelObservation != observing) throw new DataError("error.job");
+        if (DuelActivity.Observing(job) != observing) throw new DataError("error.job");
         if (job.Targets != null && job.Plugin != EggActivity.Spec.Id) throw new DataError("error.job");
         if (job.Duel != null && job.Plugin != DuelActivity.Spec.Id) throw new DataError("error.job");
         if (job.Lines != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
@@ -546,7 +546,7 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     private void Start(Job[] jobs, int intent, Workflow? workflow, bool revisit = false, CommunityLaunch? community = null)
     {
-        bool observing = jobs.Any(job => job.IsDuelObservation);
+        bool observing = jobs.Any(DuelActivity.Observing);
         if (observing && (workflow != null || revisit || community != null ||
             jobs is not [{ Community: null, SourcePack: null }])) throw new DataError("error.job");
         bool destination = community?.Offer.Destination == true;
@@ -712,6 +712,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             catch { session.Dispose(); throw; }
         }
         var queue = jobs.Select(job => PrepareHistory(job, routes, denoiseMini, destination)).ToArray();
+        if (observing) queue[0] = queue[0] with { ReadOnly = true };
         lock (_control)
         {
             if (CodexActive) throw new DataError("settings.running");

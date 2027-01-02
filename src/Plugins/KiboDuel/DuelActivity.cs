@@ -10,8 +10,10 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
     public static readonly PluginSpec Spec = new("duel", "task.duel", "1.0.0", ["category", "quantity", "duel"],
         OutputField.Actions, OutputField.Result) { AllowsBindings = false };
 
+    public static bool Observing(Job? job) => job?.Plugin == Spec.Id && job.Category == "observe";
+
     public static bool Accepts(Job job) => (job.Category is "matches" or "win" or "map" or "daily" or "weekly" ||
-        job.IsDuelObservation && job.Quantity == 1 && (job.Duel == null || job.Duel == new DuelOptions())) &&
+        Observing(job) && job.Quantity == 1 && (job.Duel == null || job.Duel == new DuelOptions())) &&
         job.Quantity is >= 1 and <= 99 && string.IsNullOrEmpty(job.RouteId) && job.Rounds == 1 &&
         !job.Resume && !job.Loop && job.IntervalSec == 0 && (job.Duel == null ||
             job.Duel.LossLimit is >= 1 and <= 9 && (job.Category == "map" || job.Duel is { Claim: false, LossLimit: 2 }));
@@ -23,7 +25,7 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
     private readonly DuelMap? _map = job.Category == "map" ? new(job.Duel ?? new()) : null;
     private bool _playing, _settled, _metOpponent;
     private bool _editing;
-    private sealed record Claim(long Capture, long Sent, string Area, bool Receipt = false, bool Counted = false);
+    private sealed record Claim(long Capture, long Sent, string Area, long Receipt = -1, bool Counted = false);
     private Claim? _claim;
     private int _emptyBeforeDrag, _attempts, _rewards;
     private long _until, _roundUntil, _approachAt, _interactAt;
@@ -39,6 +41,7 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
         game.Reset();
         _lastObserved = default;
         _lastObservation = null;
+        _vacancy = -1;
         _map?.EndTeleport();
         // Reobserve after a pause, retaining the pending drag, replacement or result.
         _until = _roundUntil = _approachAt = 0;
@@ -48,16 +51,16 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
-        if (job.IsDuelObservation) return await ObserveAsync(frame, run, cancel).ConfigureAwait(false);
+        if (Observing(job)) return await ObserveAsync(frame, run, cancel).ConfigureAwait(false);
         _progress.RefreshPeriod();
         if (_progress.Played == 0 && _progress.Finished) return Finish(run, "duel.alreadyDone");
         if (run.Live.GoalIndex != _progress.GoalIndex) run.Update(run.Live with { GoalIndex = _progress.GoalIndex });
         var scene = await game.ObserveAsync(frame, run, cancel, duel: true).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         // The session consumes the general receipt overlay and returns no scene.
-        if (_claim is { Receipt: false, Counted: false } claim && frame != null && frame.CaptureId == claim.Capture &&
+        if (_claim is { Counted: false } claim && frame != null && frame.CaptureId == claim.Capture &&
             frame.Sequence > claim.Sent && game.ReceiptFrame == frame.Sequence && game.IsCurrent(frame))
-            _claim = claim with { Receipt = true };
+            _claim = claim with { Receipt = frame.Sequence };
         if (game.BlockedReason is { } reason) return Stop(run, reason);
         long now = run.NowMs - run.InputWaitMs;
         if (game.InterruptionReason == "device.focus")
@@ -89,7 +92,8 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
         if (_map?.AwaitingTeleport == true && scene.Page is "ap.map" or "ap.region")
             return Wait(run, "duel.map.arriving", "duel.map.teleportUnconfirmed");
         if (scene.DuelMap == null && scene.Overlay != "ap.unknown") _map?.EndTeleport();
-        if (scene.Overlay != null || scene.InCombat) return Wait(run, "duel.recheck");
+        if (scene.Overlay != null || scene.InCombat)
+            return Wait(run, "duel.recheck", _claim is { Counted: false } ? "reward.noResult" : "duel.unconfirmed");
 
         if (scene.Page is "ap.duelVictory" or "ap.duelDefeat") return Settle(scene, run);
         if (scene.Page == "ap.duelForfeit") return Click(scene, run, "duelCancel", "duel.cancel");
@@ -97,11 +101,14 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
         if (_claim is { Counted: false } pending)
         {
             var region = scene.DuelMap;
-            bool sameRegion = region != null && (pending.Area == "" || region.Area == "" || region.Area == pending.Area);
-            if (pending.Receipt && pending.Capture == frame.CaptureId && sameRegion &&
-                region is { RewardPanel: true } or { ListVisible: true } or { LevelUp: true })
+            bool sameArea = region != null && pending.Area.Length > 0 && region.Area == pending.Area;
+            bool conflict = region == null || pending.Area.Length > 0 && region.Area.Length > 0 && !sameArea;
+            bool returned = region is { RewardPanel: true } or { ListVisible: true } or { LevelUp: true } ||
+                sameArea && region is { Teleport: null, TeleportPrompt: null, AreaPicker: false };
+            if (pending.Receipt > pending.Sent && frame.Sequence > pending.Receipt &&
+                pending.Capture == frame.CaptureId && !conflict && returned)
                 Received(run, pending, "receipt");
-            else if (!sameRegion || region?.Claim == null || pending.Receipt)
+            else if (conflict || region?.Claim == null || pending.Receipt >= 0)
                 return Wait(run, "duel.map.verifyReward", "reward.noResult");
         }
         if (_claim?.Counted == true) _claim = null;
@@ -367,10 +374,14 @@ public sealed partial class DuelActivity(GameSession game, Job job, RunJournal j
         _attempts++;
         game.Act(run, scene, action, settle);
         if (status == "duel.map.claim" && scene.DuelMap is { } reward)
-            _claim = new(run.Live.PageCapture, scene.FrameId, reward.Area);
+            _claim = new(run.Live.PageCapture, scene.FrameId, reward.Area.Length > 0 ? reward.Area : _claim?.Area ?? "");
         if (status == "duel.interact") _interactAt = run.NowMs - run.InputWaitMs;
-        if (status == "duel.confirm") _firstCard = scene.DuelFirstRule ?? "auto";
-        if (status == "duel.deploy") _deployment = scene.Battle;
+        if (status == "duel.confirm")
+        {
+            _firstCard = scene.DuelFirstRule ?? "auto";
+            _firstVisible = scene.DuelFirstVisible;
+        }
+        if (status == "duel.deploy") BeginDeployment(scene.Battle);
         if (status == "duel.keepLineup") _cancelled = _deployment;
         if (status == "duel.map.teleport" && scene.DuelMap is { } detail)
         {

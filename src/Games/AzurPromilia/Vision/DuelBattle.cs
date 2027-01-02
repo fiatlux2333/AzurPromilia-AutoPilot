@@ -389,8 +389,8 @@ public sealed partial record DuelBattle(int Active, int Energy, Pixel? Card, Pix
             if (health < lowest) (slot, lowest) = (i, health);
         }
         if (visible < 2) return null;
-        if (visible != 3 || !DuelField.Vulnerable(lead, lowest, 36)) slot = 0;
-        Pixel? point = slot > 0 ? hand.Point(PortraitX(slot), 561) : null;
+        if (visible != 3) slot = 0;
+        Pixel? point = slot > 0 && DuelField.Vulnerable(lead, lowest, 36) ? hand.Point(PortraitX(slot), 561) : null;
         return new(3, 0, null, default, slot, point, false)
         {
             ReplacementOpen = true, Advantage = lead > 0, ScoreDelta = lead, RingCount = visible,

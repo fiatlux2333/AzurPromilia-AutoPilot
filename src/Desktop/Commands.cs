@@ -1,6 +1,7 @@
 using Apap.Games.AzurPromilia;
 using Apap.Plugins.Patrol;
 using Apap.Plugins.Rewards;
+using Apap.Plugins.KiboDuel;
 using Apap.Plugins.Home;
 using Apap.Plugins.ShinyFarm;
 using Apap.Windows;
@@ -675,7 +676,7 @@ internal sealed partial class Workbench
                     if (_child && workflow?.Shutdown > 0) throw new DataError("session.guard.shutdown");
                     if (workflow?.Shutdown > 0 && file != "confirmed") throw new DataError("wf.cancelledPower");
                     Job[] startJobs = confirmed == null ? Body<Job[]>(body.GetProperty("jobs")) : [confirmed.Job];
-                    if (_cloud is not null && !startJobs.Any(job => job.IsDuelObservation))
+                    if (_cloud is not null && !startJobs.Any(DuelActivity.Observing))
                         await PrepareCloudAsync(command, intent, cancel).ConfigureAwait(false);
                     Start(startJobs, intent, workflow, community: confirmed);
                     return Snapshot(false);

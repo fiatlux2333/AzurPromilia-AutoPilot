@@ -1323,7 +1323,7 @@
   "duel.option.claim": "领取当前地区等级奖励",
   "duel.played": "本次已完成 {n} 场",
   "duel.observe.start": "只观察画面",
-  "duel.observe.hint": "仅分析当前游戏画面，不启动游戏、不发送操作、不计场次。",
+  "duel.observe.hint": "手动进行对决时，实时查看识别结果和默认打法建议。点击停止结束观察。",
   "duel.observe.title": "奇波对决观察",
   "duel.observe.field": "在场 {active} · 能量 {energy} · 手牌 {hand}",
   "duel.observe.evidence": "血条 {bars} · 备牌栏在场数 {reserve} · 换人血环 {rings}",

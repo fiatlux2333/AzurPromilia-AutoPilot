@@ -64,7 +64,7 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     public CommunityBinding? Community { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool IsDuelObservation => Plugin == "duel" && Category == "observe";
+    public bool ReadOnly { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public JobPlan? Plan { get; init; }
